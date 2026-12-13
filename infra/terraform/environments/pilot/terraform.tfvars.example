@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars. Replace these placeholders locally.
+cloud_id  = "YOUR_CLOUD_ID"
+folder_id = "YOUR_FOLDER_ID"
+# zone = "ru-central1-d"  # Pilot default for the subnet, static IPv4 and VMs.
+image_id  = "YOUR_DEBIAN_12_IMAGE_ID"
+ssh_public_key = "REPLACE_WITH_YOUR_OPENSSH_PUBLIC_KEY"
+
+# First deployment: replace documentation addresses with actual trusted sources.
+bootstrap_ssh_enabled = true
+trusted_ssh_cidr = "192.0.2.10/32"
+wireguard_peer_cidrs = ["198.51.100.20/32"]

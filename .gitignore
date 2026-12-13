@@ -20,6 +20,7 @@ parts/
 sdist/
 var/
 wheels/
+*.whl
 share/python-wheels/
 *.egg-info/
 .installed.cfg
@@ -207,6 +208,26 @@ cython_debug/
 # .vscode/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
+
+# React, Vite and TypeScript build dependencies and caches
+/frontend/**/node_modules/
+/frontend/**/.vite/
+/frontend/**/*.tsbuildinfo
+
+# Terraform local configuration, caches, state and saved plans
+**/.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+*.tfvars
+*.tfvars.json
+*.tfplan
+*.tfplan.*
+/infra/terraform/**/tfplan
+/infra/terraform/**/tfplan.json
+/infra/terraform/**/plan.out
+crash.log
+crash.*.log
 
 # Ruff stuff:
 .ruff_cache/
