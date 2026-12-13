@@ -1,0 +1,65 @@
+---
+- name: Create build context directory
+  ansible.builtin.file:
+    path: "{{ infra_root }}/build/{{ infrastructure_common_service }}"
+    state: directory
+    mode: "0700"
+
+- name: Copy only service build inputs
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../docker/{{ infrastructure_common_service }}/{{ item }}"
+    dest: "{{ infra_root }}/build/{{ infrastructure_common_service }}/{{ item }}"
+    mode: "0644"
+  loop: "{{ ['Dockerfile', '.dockerignore'] + service_config_files[infrastructure_common_service] }}"
+  vars:
+    service_config_files:
+      postgresql: [postgresql.conf, pg_hba.conf]
+      rabbitmq: [rabbitmq.conf, enabled_plugins]
+
+- name: Prepare private TLS directory
+  ansible.builtin.file:
+    path: "{{ infra_tls_dirs[infrastructure_common_service] }}"
+    state: directory
+    owner: root
+    group: "999"
+    mode: "0750"
+
+- name: Write TLS material for the service identity
+  ansible.builtin.copy:
+    dest: "{{ infra_tls_dirs[infrastructure_common_service] }}/{{ item.file }}"
+    content: "{{ item.content | trim }}\n"
+    owner: root
+    group: "999"
+    mode: "0440"
+  loop:
+    - {file: ca.crt, content: "{{ infra_tls.ca }}"}
+    - {file: server.crt, content: "{{ infra_tls[infrastructure_common_service].cert }}"}
+    - {file: server.key, content: "{{ infra_tls[infrastructure_common_service].key }}"}
+  no_log: true
+  diff: false
+
+- name: Validate service certificate chain and IP SAN
+  ansible.builtin.command:
+    argv: [openssl, verify, -purpose, sslserver, -verify_ip, "{{ private_ip }}", -CAfile, ca.crt, server.crt]
+    chdir: "{{ infra_tls_dirs[infrastructure_common_service] }}"
+  changed_when: false
+
+- name: Match private key to certificate using public keys
+  ansible.builtin.command:
+    argv: "{{ item }}"
+    chdir: "{{ infra_tls_dirs[infrastructure_common_service] }}"
+  loop:
+    - [openssl, pkey, -in, server.key, -pubout]
+    - [openssl, x509, -in, server.crt, -noout, -pubkey]
+  register: infrastructure_common_public_keys
+  changed_when: false
+
+- name: Require matching key
+  ansible.builtin.assert:
+    that: infrastructure_common_public_keys.results[0].stdout == infrastructure_common_public_keys.results[1].stdout
+
+- name: Mark validated TLS material
+  ansible.builtin.copy:
+    dest: "{{ infra_tls_dirs[infrastructure_common_service] }}/.validated"
+    content: "validated\n"
+    mode: "0400"

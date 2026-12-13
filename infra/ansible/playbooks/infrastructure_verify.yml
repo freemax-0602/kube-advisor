@@ -1,0 +1,7 @@
+---
+- name: Verify the infrastructure host
+  hosts: infrastructure
+  become: true
+  roles:
+    - role: infrastructure_verify
+      tags: [verify]

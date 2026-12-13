@@ -10,6 +10,7 @@ Terraform в `infra/terraform` описывает три виртуальные 
 | [Запуск, проверка и сопровождение](operations.md) | Как запустить тесты, проверить план, применить его, получить данные для Ansible и проверить первый вход? |
 | [Первый запуск и приёмка Kubernetes](kubernetes-pilot.md) | Как получить inventory, проверить SSH, установить кластер, проверить повторный запуск и протестировать сеть Pods? |
 | [Архитектура Ansible](ansible-architecture.md) | Где выполняются восемь ролей, как они используют Terraform Outputs, узнают существующий кластер и проверяют Calico VXLAN? |
+| [PostgreSQL, pgvector и RabbitMQ](infrastructure-services.md) | Как установить сервисы на infra-01, выдать доступ, проверить сохранность данных и восстановить копии? |
 
 ## Какие манифесты уже существуют
 
@@ -18,6 +19,6 @@ Terraform в `infra/terraform` описывает три виртуальные 
 | [Terraform HCL](../infra/terraform/main.tf) | Декларации VPC, подсети, NAT Gateway, Route Table, Security Groups, статического IPv4 и VM. |
 | [Шаблон cloud-init](../infra/terraform/modules/compute/templates/cloud-init.yaml.tftpl) | При формировании конфигурации VM Terraform рендерит отдельный YAML с заголовком `#cloud-config` и передаёт его через metadata. Исполнитель на VM — cloud-init. |
 | [Terraform Tests](../infra/terraform/environments/pilot/tests/pilot.tftest.hcl) | Семь сценариев с mock Provider для проверки конфигурации без облачного аккаунта. |
-| [Ansible и kubeadm](../infra/ansible/README.md) | Восемь ролей, диагностика, Calico VXLAN и отдельный smoke-тест. PostgreSQL, RabbitMQ и VPN относятся к следующим этапам. |
+| [Ansible и kubeadm](../infra/ansible/README.md) | Восемь ролей, диагностика, Calico VXLAN и отдельный smoke-тест. Сервисы данных имеют отдельный playbook. |
 
 Ключевые решения о размещении компонентов определены в [архитектуре проекта](../Agents.md). Порядок изменений и правила работы с инфраструктурой приведены в [инструкциях DevOps](../agents/devops/Agents.md).

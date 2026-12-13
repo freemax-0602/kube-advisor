@@ -250,3 +250,9 @@ __marimo__/
 /infra/terraform/terraform-output.json
 /infra/ansible/.ansible/
 *.retry
+
+# Versioned broker sources and local Vault inputs
+!/infra/docker/rabbitmq/
+!/infra/ansible/roles/rabbitmq/
+/infra/ansible/inventory/pilot/group_vars/infrastructure/vault.yml
+.vault-pass*

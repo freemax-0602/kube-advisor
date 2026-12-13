@@ -1,0 +1,59 @@
+---
+- name: Exercise dedicated infrastructure services
+  hosts: infrastructure
+  become: true
+  any_errors_fatal: true
+  tags: [smoke_test]
+  pre_tasks:
+    - name: Require explicit smoke approval
+      ansible.builtin.assert:
+        that: infra_smoke_approved | default(false) | bool
+        fail_msg: "Set infra_smoke_approved=true for the isolated smoke test."
+  roles:
+    - role: infrastructure_verify
+  tasks:
+    - name: Install Debian AMQP client for the approved test
+      ansible.builtin.apt:
+        name: python3-pika=1.2.0-1
+        state: present
+        install_recommends: false
+
+    - name: Install isolated infrastructure smoke client
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../roles/infrastructure_verify/files/smoke.py"
+        dest: "{{ infra_root }}/bin/smoke.py"
+        mode: "0700"
+
+    - name: Allocate a unique smoke identity
+      ansible.builtin.command: cat /proc/sys/kernel/random/uuid
+      register: smoke_uuid
+      changed_when: false
+
+    - name: Report the temporary vhost and optional table name
+      ansible.builtin.debug:
+        msg: "Smoke resource name: ks_smoke_{{ smoke_uuid.stdout | replace('-', '') }}"
+
+    - name: Exercise pgvector and AMQPS
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, "{{ infra_root }}/bin/smoke.py"]
+        stdin: "{{ smoke_input | to_json }}"
+      vars:
+        smoke_input:
+          identity: "{{ smoke_uuid.stdout }}"
+          restart: "{{ infra_restart_smoke | default(false) | bool }}"
+          project: "{{ infra_project }}"
+          root: "{{ infra_root }}"
+          ip: "{{ private_ip }}"
+          database: "{{ infra_database }}"
+          owner: "{{ infra_owner }}"
+          migrator: "{{ infra_migrator }}"
+          pg_password: "{{ infra_pg_credentials[infra_migrator] }}"
+          pg_ca: "{{ infra_tls_dirs.postgresql }}/ca.crt"
+          vhost: "{{ infra_vhost }}"
+          admin: "{{ infra_admin }}"
+          rmq_password: "{{ infra_rmq_credentials[infra_admin] }}"
+          rmq_ca: "{{ infra_tls_dirs.rabbitmq }}/ca.crt"
+          publisher: ks_collector
+          publisher_password: "{{ infra_rmq_credentials.ks_collector }}"
+      changed_when: true
+      no_log: true

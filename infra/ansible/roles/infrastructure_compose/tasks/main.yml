@@ -1,0 +1,61 @@
+---
+- name: Require both validated TLS directories before Compose activation
+  ansible.builtin.stat:
+    path: "{{ infra_tls_dirs[item] }}/.validated"
+  loop: [postgresql, rabbitmq]
+  register: infrastructure_compose_tls_checks
+  failed_when: not infrastructure_compose_tls_checks.stat.isreg | default(false)
+
+- name: Compute service image tags
+  ansible.builtin.script:
+    cmd: "image_tag.py {{ infra_root }}/build/{{ item }} {{ infra_images[item] }}"
+    executable: /usr/bin/python3
+  loop: [postgresql, rabbitmq]
+  register: infrastructure_compose_hashes
+  changed_when: false
+
+- name: Map source hashes to service names
+  ansible.builtin.set_fact:
+    infrastructure_compose_tags: "{{ dict(infrastructure_compose_hashes.results | map(attribute='item') | zip(hashes)) }}"
+  vars:
+    hashes: "{{ infrastructure_compose_hashes.results | map(attribute='stdout') | map('trim') }}"
+
+- name: Render Compose project
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ infra_root }}/compose.yaml"
+    mode: "0600"
+
+- name: Validate Compose without printing environment
+  ansible.builtin.command:
+    argv: [docker, compose, config, --quiet]
+    chdir: "{{ infra_root }}"
+  changed_when: false
+
+- name: Build missing immutable service images
+  community.docker.docker_image_build:
+    name: "{{ infra_project }}/{{ item }}:{{ infrastructure_compose_tags[item] }}"
+    path: "{{ infra_root }}/build/{{ item }}"
+    args:
+      BASE_IMAGE: "{{ infra_images[item] }}"
+    rebuild: never
+  loop: [postgresql, rabbitmq]
+
+- name: Check and provision persistent volumes
+  ansible.builtin.script:
+    cmd: "storage.py {{ infra_root }} {{ infra_project }}"
+    executable: /usr/bin/python3
+  register: infrastructure_compose_storage
+  changed_when: infrastructure_compose_storage.stdout | trim == 'changed'
+
+- name: Start healthy project with service-scoped changes
+  community.docker.docker_compose_v2:
+    project_src: "{{ infra_root }}"
+    project_name: "{{ infra_project }}"
+    state: present
+    build: never
+    pull: never
+    recreate: auto
+    remove_orphans: false
+    wait: true
+    wait_timeout: 240

@@ -1,0 +1,4 @@
+*
+!Dockerfile
+!postgresql.conf
+!pg_hba.conf

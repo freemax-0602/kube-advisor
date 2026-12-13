@@ -36,7 +36,7 @@ flowchart LR
 |---|---|---:|---:|---:|---|
 | `k8s-control-01` | Kubernetes Control Plane | 2 | 4 ГБ | 40 ГБ | `10.100.10.10` |
 | `k8s-worker-01` | Kubernetes Worker | 4 | 8 ГБ | 60 ГБ | `10.100.10.11` |
-| `infra-01` | Jump host, будущие WireGuard, PostgreSQL/pgvector и RabbitMQ | 2 | 4 ГБ | 40 ГБ | `10.100.10.20` и статический внешний IPv4 |
+| `infra-01` | Jump host, целевой хост PostgreSQL/pgvector и RabbitMQ, будущий WireGuard | 2 | 4 ГБ | 40 ГБ | `10.100.10.20` и статический внешний IPv4 |
 
 Все VM используют `standard-v3`, `core_fraction = 100`, `network-ssd`, `preemptible = false` и зону `ru-central1-d` по умолчанию. Образ задаёт оператор через фиксированный `image_id`. Для всего окружения требуются 8 vCPU, 16 ГБ RAM и 140 ГБ SSD. Один Control Plane и одна зона задают границу отказоустойчивости пилота. Вынос базы и очереди на отдельную VM позволяет сохранить их при отказе исследуемого Worker. Отказ самой `infra-01` затронет хранение данных, очередь и административный доступ. [Профили VM](../infra/terraform/locals.tf)
 

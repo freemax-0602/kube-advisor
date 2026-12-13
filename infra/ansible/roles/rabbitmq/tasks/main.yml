@@ -1,0 +1,19 @@
+---
+- name: Prepare RabbitMQ context and TLS
+  ansible.builtin.import_role:
+    name: infrastructure_common
+    tasks_from: service_files
+  vars:
+    infrastructure_common_service: rabbitmq
+
+- name: Install blank-node bootstrap configuration
+  ansible.builtin.copy:
+    dest: "{{ infra_root }}/secrets/rmq-bootstrap.conf"
+    content: |
+      default_user = {{ infra_admin }}
+      default_pass = {{ infra_rmq_credentials[infra_admin] }}
+    owner: root
+    group: "999"
+    mode: "0440"
+  no_log: true
+  diff: false

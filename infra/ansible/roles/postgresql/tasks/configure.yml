@@ -1,0 +1,26 @@
+---
+- name: Install database reconciler
+  ansible.builtin.copy:
+    src: database.py
+    dest: "{{ infra_root }}/bin/database.py"
+    mode: "0700"
+
+- name: Reconcile database after readiness
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, "{{ infra_root }}/bin/database.py"]
+    stdin: "{{ postgresql_input | to_json }}"
+  vars:
+    postgresql_input:
+      ip: "{{ private_ip }}"
+      ca: "{{ infra_tls_dirs.postgresql }}/ca.crt"
+      database: "{{ infra_database }}"
+      owner: "{{ infra_owner }}"
+      app: "{{ infra_app }}"
+      migrator: "{{ infra_migrator }}"
+      vector: "{{ infra_versions.vector }}"
+      passwords: "{{ infra_pg_credentials }}"
+      rotate: "{{ infra_rotate_credentials | bool }}"
+      previous_admin: "{{ vault_infra_pg_previous_admin | default('') }}"
+  register: postgresql_result
+  changed_when: postgresql_result.stdout == 'changed'
+  no_log: true

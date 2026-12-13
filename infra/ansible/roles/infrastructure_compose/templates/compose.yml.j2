@@ -1,0 +1,61 @@
+name: {{ infra_project }}
+services:
+{% for service in ['postgresql', 'rabbitmq'] %}
+  {{ service }}:
+    image: "{{ infra_project }}/{{ service }}:{{ infrastructure_compose_tags[service] }}"
+    pull_policy: never
+    hostname: {{ service }}
+    user: {{ 'postgres' if service == 'postgresql' else 'rabbitmq' }}
+    restart: unless-stopped
+    stop_grace_period: 90s
+    mem_limit: "{{ infra_limits[service].mib }}m"
+    memswap_limit: "{{ infra_limits[service].mib }}m"
+    cpus: {{ infra_limits[service].cpus }}
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [services]
+    labels:
+      io.kubesentinel.owner: "{{ infra_project }}"
+      io.kubesentinel.tls: "{{ (infra_tls[service].cert ~ infra_tls.ca) | hash('sha256') }}"
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    volumes:
+      - "{{ service }}_data:{{ '/var/lib/postgresql/data' if service == 'postgresql' else '/var/lib/rabbitmq' }}"
+      - type: bind
+        source: "{{ infra_tls_dirs[service] }}"
+        target: /run/service-tls
+        read_only: true
+        bind: {create_host_path: false}
+{% if service == 'postgresql' %}
+    shm_size: 128m
+    secrets: [pg-bootstrap]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: "{{ infra_database }}"
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg-bootstrap
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --auth-local=peer --auth-host=scram-sha-256"
+      TZ: UTC
+    ports: ["127.0.0.1:5432:5432"]
+{% else %}
+      - "{{ infra_root }}/secrets/rmq-bootstrap.conf:/etc/rabbitmq/conf.d/90-bootstrap.conf:ro"
+    environment:
+      RABBITMQ_NODENAME: rabbit@rabbitmq
+    ports:
+      - "{{ private_ip }}:5671:5671"
+      - "127.0.0.1:15672:15672"
+{% endif %}
+{% endfor %}
+secrets:
+  pg-bootstrap:
+    file: "{{ infra_root }}/secrets/pg-bootstrap"
+networks:
+  services:
+    driver: bridge
+volumes:
+{% for service in ['postgresql', 'rabbitmq'] %}
+  {{ service }}_data:
+    external: true
+    name: "{{ infra_project }}_{{ service }}_data"
+{% endfor %}
