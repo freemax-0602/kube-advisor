@@ -1,0 +1,108 @@
+---
+- name: Confirm private API readiness
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['get', '--raw=/readyz?verbose'] }}"
+  register: cluster_verify_api
+  changed_when: false
+
+- name: Read cluster nodes
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['get', 'nodes', '-o', 'json'] }}"
+  register: cluster_verify_nodes
+  changed_when: false
+
+- name: Confirm expected cluster membership
+  ansible.builtin.assert:
+    that: nodes | map(attribute='metadata.name') | sort == groups.kubernetes | sort
+  vars:
+    nodes: "{{ (cluster_verify_nodes.stdout | from_json)['items'] }}"
+
+- name: Read configured overlay MTU
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['-n', 'kube-system', 'get', 'cm', 'calico-config', '-o', 'json'] }}"
+  changed_when: false
+  register: cluster_verify_calico
+
+- name: Wait for static control-plane components
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['-n', 'kube-system', 'wait', '--for=condition=Ready', 'pod/' + item + '-' + control_host, '--timeout=12s'] }}"
+  loop: [kube-apiserver, kube-controller-manager, kube-scheduler, etcd]
+  register: cluster_verify_static
+  until: cluster_verify_static.rc == 0
+  retries: "{{ cluster_verify_retries }}"
+  delay: "{{ cluster_verify_delay }}"
+  changed_when: false
+
+- name: Verify data plane, proxy and DNS rollouts
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['-n', 'kube-system', 'rollout', 'status', item, '--timeout=12s'] }}"
+  loop: [daemonset/calico-node, deployment/calico-kube-controllers, deployment/coredns, daemonset/kube-proxy]
+  register: cluster_verify_rollout
+  until: cluster_verify_rollout.rc == 0
+  retries: "{{ cluster_verify_retries }}"
+  delay: "{{ cluster_verify_delay }}"
+  changed_when: false
+
+- name: Inspect active Pod network
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['get', 'ippools.crd.projectcalico.org', '-o', 'json'] }}"
+  register: cluster_verify_network
+  changed_when: false
+
+- name: Confirm the single active VXLAN pool
+  ansible.builtin.assert:
+    that:
+      - pools | length == 1
+      - pools[0].spec.cidr == pod_subnet
+      - pools[0].spec.vxlanMode == 'Always'
+      - pools[0].spec.ipipMode == 'Never'
+      - not (pools[0].spec.disabled | default(false))
+  vars:
+    pools: "{{ (cluster_verify_network.stdout | from_json)['items'] }}"
+
+- name: Check each Kubernetes node after Calico rollout and pool validation
+  ansible.builtin.include_tasks: node.yml
+  loop: "{{ (cluster_verify_nodes.stdout | from_json)['items'] }}"
+  loop_control:
+    loop_var: member
+    label: "{{ member.metadata.name }}"
+
+- name: Read effective kubeadm network configuration
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['get', 'cm', '-n', 'kube-system', 'kubeadm-config', '-o', 'json'] }}"
+  changed_when: false
+  register: cluster_verify_config
+
+- name: Match bootstrap network configuration to Pilot
+  ansible.builtin.assert:
+    that:
+      - config.networking.serviceSubnet == service_subnet
+      - config.networking.podSubnet == pod_subnet
+      - config.networking.dnsDomain == cluster_domain
+      - config.controlPlaneEndpoint == api_endpoint
+  vars:
+    config: "{{ (cluster_verify_config.stdout | from_json).data.ClusterConfiguration | from_yaml }}"
+
+- name: Verify effective API server service address range
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['-n', 'kube-system', 'get', 'pod', 'kube-apiserver-' + control_host, '-o', 'json'] }}"
+  register: cluster_verify_apiserver
+  changed_when: false
+
+- name: Compare live API server flags with the Pilot service CIDR
+  ansible.builtin.assert:
+    that: "('--service-cluster-ip-range=' + service_subnet) in (cluster_verify_apiserver.stdout | from_json).spec.containers[0].command"
+
+- name: Collect cluster diagnostics
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + item }}"
+  loop:
+    - [get, nodes, -o, wide]
+    - [get, pods, -A, -o, wide]
+    - [get, events, -A]
+  changed_when: false
+  register: cluster_verify_diagnostics
+
+- name: Display health and diagnostics
+  ansible.builtin.debug:
+    msg: "{{ [cluster_verify_api.stdout_lines] + (cluster_verify_diagnostics.results | map(attribute='stdout_lines') | list) }}"

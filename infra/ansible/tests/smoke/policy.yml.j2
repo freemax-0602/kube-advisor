@@ -1,0 +1,15 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restrict-server
+  namespace: {{ smoke_ns }}
+spec:
+  podSelector:
+    matchLabels: {smoke: server}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {smoke: local}
+      ports:
+        - {protocol: TCP, port: 8080}

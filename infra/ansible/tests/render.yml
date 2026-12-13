@@ -1,0 +1,32 @@
+---
+- name: Render Pilot artifacts on the controller with synthetic inputs
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../inventory/pilot/group_vars/kubernetes.yml
+    - ../roles/common/defaults/main.yml
+    - ../roles/control_plane/defaults/main.yml
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    private_ip: 10.100.10.10
+    calico_underlay_mtu: 1500
+    smoke_ns: pilot-fixture
+    smoke_image: busybox:1.36.1
+    smoke_https_image: curlimages/curl:8.12.1
+    worker_ca: {stdout: "{{ '0' * 64 }}"}
+    worker_token: {stdout: "{{ 'a' * 6 + '.' + 'b' * 16 }}"}
+  tasks:
+    - name: Render templates to caller-provided scratch directory
+      ansible.builtin.template:
+        src: "{{ item }}"
+        dest: "{{ render_dir }}/{{ item | basename | regex_replace('[.]j2$', '') }}"
+        mode: "0600"
+      loop:
+        - ../roles/control_plane/templates/kubeadm-init.yaml.j2
+        - ../roles/worker/templates/kubeadm-join.yaml.j2
+        - ../roles/containerd/templates/config.toml.j2
+        - ../roles/common/templates/sysctl.conf.j2
+        - ../roles/calico/templates/kustomization.yaml.j2
+        - smoke/workloads.yml.j2
+        - smoke/policy.yml.j2

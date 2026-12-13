@@ -1,0 +1,42 @@
+---
+- name: Wait for expected node
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['wait', '--for=condition=Ready', 'node/' + member.metadata.name, '--timeout=12s'] }}"
+  changed_when: false
+  register: cluster_verify_ready
+  until: cluster_verify_ready.rc == 0
+  retries: "{{ cluster_verify_retries }}"
+  delay: "{{ cluster_verify_delay }}"
+
+- name: Confirm node IP, versions, role and scheduling taint
+  ansible.builtin.assert:
+    that:
+      - member.status.nodeInfo.kubeletVersion == kubernetes_version
+      - member.status.nodeInfo.containerRuntimeVersion == 'containerd://' + containerd_version
+      - hostvars[member.metadata.name].private_ip in (member.status.addresses | selectattr('type', 'equalto', 'InternalIP') | map(attribute='address'))
+      - is_control == ('node-role.kubernetes.io/control-plane' in member.metadata.labels)
+      - >-
+        is_control == (taints | selectattr('key', 'equalto', 'node-role.kubernetes.io/control-plane')
+        | selectattr('effect', 'equalto', 'NoSchedule') | list | length > 0)
+  vars:
+    is_control: "{{ member.metadata.name == control_host }}"
+    taints: "{{ member.spec.taints | default([]) }}"
+
+- name: Wait for Felix to create the VXLAN device on the node
+  ansible.builtin.command: ip -d -j link show dev vxlan.calico
+  delegate_to: "{{ member.metadata.name }}"
+  register: cluster_verify_link
+  changed_when: false
+  until: cluster_verify_link.rc == 0
+  retries: "{{ cluster_verify_retries }}"
+  delay: "{{ cluster_verify_delay }}"
+
+- name: Confirm VXLAN port and local endpoint
+  ansible.builtin.assert:
+    that:
+      - link.mtu == (cluster_verify_calico.stdout | from_json).data.veth_mtu | int
+      - link.linkinfo.info_kind == 'vxlan'
+      - link.linkinfo.info_data.port == 4789
+      - link.linkinfo.info_data.local == hostvars[member.metadata.name].private_ip
+  vars:
+    link: "{{ (cluster_verify_link.stdout | from_json) | first }}"

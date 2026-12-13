@@ -1,0 +1,15 @@
+---
+- name: Compare owned resources with server-side defaults
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['diff', '--server-side', '--field-manager=kubesentinel-calico', '-f', '-'] }}"
+    stdin: "{{ {'apiVersion': 'v1', 'kind': 'List', 'items': calico_batch} | to_json }}"
+  register: calico_difference
+  changed_when: false
+  failed_when: calico_difference.rc not in [0, 1]
+
+- name: Apply changed Calico resources
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['apply', '--server-side', '--field-manager=kubesentinel-calico', '-f', '-'] }}"
+    stdin: "{{ {'apiVersion': 'v1', 'kind': 'List', 'items': calico_batch} | to_json }}"
+  when: calico_difference.rc == 1
+  changed_when: true

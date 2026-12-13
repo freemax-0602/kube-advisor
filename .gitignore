@@ -242,3 +242,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local Pilot Ansible inputs and validation caches
+/infra/ansible/inventory/pilot/hosts.yml
+/infra/ansible/terraform-output.json
+/infra/terraform-output.json
+/infra/terraform/terraform-output.json
+/infra/ansible/.ansible/
+*.retry

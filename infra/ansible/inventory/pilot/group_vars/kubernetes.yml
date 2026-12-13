@@ -1,0 +1,21 @@
+---
+pilot_subnet: 10.100.10.0/24
+pilot_vpn: 10.200.20.0/24
+pod_subnet: 10.244.0.0/16
+service_subnet: 10.96.0.0/16
+cluster_domain: cluster.local
+kubernetes_version: v1.31.14
+kubernetes_deb_version: 1.31.14-1.1
+containerd_version: 1.7.29
+containerd_deb_version: 1.7.29-1~debian.12~bookworm
+cri_socket: unix:///run/containerd/containerd.sock
+sandbox_image: registry.k8s.io/pause:3.10
+control_host: "{{ groups['control_plane'] | first }}"
+control_ip: "{{ hostvars[control_host].private_ip }}"
+api_endpoint: "{{ control_ip }}:6443"
+admin_kubectl:
+  - kubectl
+  - --kubeconfig=/etc/kubernetes/admin.conf
+  - "--server=https://{{ api_endpoint }}"
+  - --request-timeout=15s
+pilot_config_dir: /etc/kubesentinel

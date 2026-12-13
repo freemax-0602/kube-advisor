@@ -1,0 +1,107 @@
+---
+- name: Check inventory scope and completeness
+  ansible.builtin.assert:
+    that:
+      - groups.control_plane | length == 1
+      - groups.workers | length == 1
+      - groups.infrastructure | length == 1
+      - ansible_play_hosts_all | sort == groups.kubernetes | sort
+      - groups.kubernetes | intersect(groups.infrastructure) | length == 0
+
+- name: Wait for SSH and Python
+  ansible.builtin.wait_for_connection:
+    timeout: 30
+
+- name: Gather OS and hardware facts
+  ansible.builtin.setup:
+
+- name: Verify privilege escalation
+  ansible.builtin.command: id -u
+  changed_when: false
+  register: preflight_uid
+
+- name: Inspect routing, identity and kubeadm state
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - "-"
+      - "{{ pilot_config_dir }}"
+      - "{{ private_ip }}"
+      - "{{ 'control_plane' if inventory_hostname in groups.control_plane else 'worker' }}"
+      - "{{ pilot_subnet }}"
+      - "{{ pilot_vpn }}"
+      - "{{ pod_subnet }}"
+      - "{{ service_subnet }}"
+    stdin: "{{ lookup('ansible.builtin.file', role_path + '/files/inspect_node.py') }}"
+  register: preflight_result
+  changed_when: false
+
+- name: Record in-memory preflight results
+  ansible.builtin.set_fact:
+    preflight_node: "{{ preflight_result.stdout | from_json }}"
+
+- name: Check Pilot resource and identity requirements
+  ansible.builtin.assert:
+    that:
+      - preflight_uid.stdout == '0'
+      - ansible_facts.distribution == 'Debian' and ansible_facts.distribution_major_version == '12'
+      - preflight_node.arch == 'x86_64'
+      - ansible_facts.processor_vcpus >= (2 if inventory_hostname in groups.control_plane else 4)
+      - ansible_facts.memtotal_mb >= preflight_min_memory_mib[node_role] | int
+      - preflight_node.disk_gib >= preflight_min_disk_gib | int
+      - preflight_node.kernel.split('-')[0] is version(preflight_min_kernel, '>=')
+      - preflight_node.machine | length == 32 and preflight_node.uuid | length == 36
+      - groups.kubernetes | map('extract', hostvars, ['preflight_node', item]) | unique | length == 2
+    fail_msg: "Check Debian version, node capacity, kernel and unique {{ item }}."
+  vars:
+    node_role: "{{ 'control_plane' if inventory_hostname in groups.control_plane else 'worker' }}"
+  loop: [hostname, machine, uuid]
+
+- name: Inspect route to peer VM
+  ansible.builtin.command:
+    argv: [ip, -j, -4, route, get, "{{ hostvars[peer].private_ip }}"]
+  vars:
+    peer: "{{ groups.kubernetes | difference([inventory_hostname]) | first }}"
+  register: preflight_route
+  changed_when: false
+
+- name: Confirm peer traffic uses the private interface and address
+  ansible.builtin.assert:
+    that:
+      - route.dev == preflight_node.interface
+      - route.prefsrc | default(route.src | default('')) == private_ip
+  vars:
+    route: "{{ (preflight_route.stdout | from_json) | first }}"
+
+- name: Verify time synchronization
+  ansible.builtin.command: timedatectl show --property=NTPSynchronized --value
+  register: preflight_clock
+  changed_when: false
+  failed_when: preflight_clock.rc != 0 or preflight_clock.stdout != 'yes'
+
+- name: Verify repository and registry DNS and HTTPS from each node
+  ansible.builtin.uri:
+    url: "{{ item.url }}"
+    method: GET
+    status_code: "{{ item.accepted }}"
+    return_content: false
+    timeout: 15
+  loop: "{{ preflight_urls }}"
+  loop_control:
+    label: "{{ item.url }}"
+
+- name: Reject an occupied API port on a clean control plane
+  ansible.builtin.wait_for:
+    host: "{{ control_ip }}"
+    port: 6443
+    state: stopped
+    timeout: 3
+  when: inventory_hostname == control_host and not preflight_node.joined
+
+- name: Inspect existing cluster before node changes
+  ansible.builtin.include_tasks: existing.yml
+  when: hostvars[control_host].preflight_node.joined
+
+- name: Reject an orphaned worker
+  ansible.builtin.assert:
+    that: not preflight_node.joined or hostvars[control_host].preflight_node.joined

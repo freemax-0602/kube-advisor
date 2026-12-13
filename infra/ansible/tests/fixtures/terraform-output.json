@@ -1,0 +1,46 @@
+{
+  "hosts": {
+    "sensitive": false,
+    "value": {
+      "k8s-control-01": {
+        "role": "control_plane",
+        "private_ip": "10.100.10.10",
+        "ansible_user": "ansible",
+        "ansible_host": "10.100.10.10",
+        "public_ip": null
+      },
+      "k8s-worker-01": {
+        "role": "worker",
+        "private_ip": "10.100.10.11",
+        "ansible_user": "ansible",
+        "ansible_host": "10.100.10.11",
+        "public_ip": null
+      },
+      "infra-01": {
+        "role": "infra",
+        "private_ip": "10.100.10.20",
+        "ansible_user": "ansible",
+        "ansible_host": "192.0.2.20",
+        "public_ip": "192.0.2.20"
+      }
+    }
+  },
+  "groups": {
+    "sensitive": false,
+    "value": {
+      "control_plane": [
+        "k8s-control-01"
+      ],
+      "worker": [
+        "k8s-worker-01"
+      ],
+      "infra": [
+        "infra-01"
+      ]
+    }
+  },
+  "jump_host": {
+    "sensitive": false,
+    "value": "192.0.2.20"
+  }
+}

@@ -1,0 +1,97 @@
+---
+- name: Verify private API port from worker
+  ansible.builtin.wait_for:
+    host: "{{ control_ip }}"
+    port: 6443
+    timeout: 30
+
+- name: Discover existing worker registration
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['get', 'node', inventory_hostname, '--ignore-not-found', '-o', 'name'] }}"
+  delegate_to: "{{ control_host }}"
+  register: worker_registration
+  changed_when: false
+
+- name: Check worker and API agree
+  ansible.builtin.assert:
+    that: preflight_node.joined == (worker_registration.stdout | length > 0)
+    fail_msg: "Worker state differs from API registration. Inspect kubelet and CA before retrying."
+
+- name: Join clean worker
+  when: not preflight_node.joined
+  block:
+    - name: Calculate CA public key discovery hash
+      ansible.builtin.shell: |
+        set -o pipefail
+        openssl x509 -in /etc/kubernetes/pki/ca.crt -noout -pubkey |
+          openssl pkey -pubin -outform DER | sha256sum | cut -d' ' -f1
+      args:
+        executable: /bin/bash
+      delegate_to: "{{ control_host }}"
+      register: worker_ca
+      changed_when: false
+      failed_when: worker_ca.rc != 0 or worker_ca.stdout is not match('^[a-f0-9]{64}$')
+
+    - name: Allocate temporary join configuration
+      ansible.builtin.tempfile:
+        path: /run
+        prefix: kubeadm-join-
+      register: worker_temp
+
+    - name: Create short-lived token
+      ansible.builtin.command:
+        argv: [kubeadm, token, create, --kubeconfig=/etc/kubernetes/admin.conf, --ttl, "{{ worker_token_ttl }}"]
+      register: worker_token
+      delegate_to: "{{ control_host }}"
+      no_log: true
+      changed_when: true
+
+    - name: Render private join configuration
+      ansible.builtin.template:
+        src: kubeadm-join.yaml.j2
+        dest: "{{ worker_temp.path }}"
+        mode: "0600"
+      no_log: true
+      diff: false
+
+    - name: Validate join configuration
+      ansible.builtin.command:
+        argv: [kubeadm, config, validate, --config, "{{ worker_temp.path }}"]
+      no_log: true
+      changed_when: false
+
+    - name: Record worker ownership before bootstrap
+      ansible.builtin.copy:
+        dest: "{{ pilot_config_dir }}/worker-managed"
+        content: "{{ api_endpoint }}\n"
+        mode: "0600"
+
+    - name: Bootstrap kubelet
+      ansible.builtin.command:
+        argv: [flock, -n, /run/lock/kubesentinel-kubeadm.lock, kubeadm, join, --config, "{{ worker_temp.path }}"]
+      no_log: true
+      changed_when: true
+  always:
+    - name: Remove join configuration
+      ansible.builtin.file:
+        path: "{{ worker_temp.path }}"
+        state: absent
+      when: worker_temp.path is defined
+
+    - name: Revoke bootstrap token by ID
+      ansible.builtin.command:
+        argv: [kubeadm, token, delete, --kubeconfig=/etc/kubernetes/admin.conf, "{{ worker_token.stdout.split('.')[0] }}"]
+      when: worker_token.stdout | default('') is match('^[a-z0-9]{6}[.]')
+      delegate_to: "{{ control_host }}"
+      no_log: true
+      changed_when: true
+
+- name: Wait for worker readiness
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['wait', '--for=condition=Ready', 'node/' + inventory_hostname, '--timeout=30s'] }}"
+  delegate_to: "{{ control_host }}"
+  register: worker_ready
+  until: worker_ready.rc == 0
+  retries: 12
+  delay: 3
+  changed_when: false
