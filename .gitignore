@@ -1,3 +1,30 @@
+# Local Terraform working directories, state, variables and saved plans
+.terraform/
+terraform.tfstate.d/
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+*.tfvars
+*.tfvars.json
+*.tfplan
+*.tfplan.*
+/infra/terraform/**/tfplan
+/infra/terraform/**/tfplan.json
+/infra/terraform/**/plan.out
+
+# Terraform output exports used to generate the Pilot inventory
+/terraform-output.json
+/infra/terraform-output.json
+/infra/terraform/**/terraform-output.json
+/infra/ansible/terraform-output.json
+
+# Local Ansible inputs and execution artifacts
+/infra/ansible/inventory/pilot/hosts.yml
+/infra/ansible/inventory/pilot/group_vars/infrastructure/vault.yml
+.vault-pass*
+/infra/ansible/.ansible/
+*.retry
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
