@@ -13,7 +13,7 @@ services:
       - "127.0.0.1:${POSTGRES_PORT}:5432"
     
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres19_data:/var/lib/postgresql
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
     
     mem_limit: 2g
@@ -28,4 +28,4 @@ services:
       retries: 5
 
 volumes:
-  postgres_data:
+  postgres19_data:
