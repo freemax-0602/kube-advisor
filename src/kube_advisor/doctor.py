@@ -168,9 +168,14 @@ def run(probes: set[str]) -> int:
         "configuration": configuration(),
         "connections": results,
     }
+    if requested := probes & {"rag", "inference"}:
+        from .ml_doctor import check_ml
+
+        data["ml"] = check_ml(requested)
     print(json.dumps(data, ensure_ascii=False, indent=2))
     return int(
-        not data["python_supported"]
+        not data.get("ml", {}).get("ok", True)
+        or not data["python_supported"]
         or not all(versions["demo"].values())
         or "unavailable" in results.values()
         or "invalid" in data["configuration"].values()

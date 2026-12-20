@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 from pydantic import ValidationError
 
-from kube_advisor import rag
+from kube_advisor import inference, rag
 from kube_advisor.diagnostics import diagnose
 from kube_advisor.models import LIVE, Snapshot, Target
 from kube_advisor.snapshot import demo_snapshot, excerpt
@@ -46,9 +46,11 @@ def test_blank_context_cli_has_no_traceback():
     assert proc.returncode == 2 and "Traceback" not in proc.stderr
 
 
-def test_generation_serialized_and_model_loaded_once(monkeypatch):
+def test_generation_serialized_and_model_loaded_once(monkeypatch, tmp_path):
+    monkeypatch.setattr(inference, "GPU_LOCK_PATH", tmp_path / "gpu.lock")
     tokenizer, model, inputs = MagicMock(), MagicMock(), MagicMock()
     inputs.input_ids.shape = (1, 2)
+    tokenizer.return_value.input_ids.shape = inputs.input_ids.shape
     tokenizer.return_value.to.return_value = inputs
     tokenizer.decode.return_value = "ok"
     active, peak = 0, 0
@@ -62,26 +64,31 @@ def test_generation_serialized_and_model_loaded_once(monkeypatch):
         time.sleep(0.01)
         with gate:
             active -= 1
-        return MagicMock()
+        output = MagicMock()
+        output.__getitem__.return_value.numel.return_value = 2
+        return output
 
     model.generate.side_effect = generate
     factory = MagicMock()
     factory.from_pretrained.return_value.eval.return_value = model
     tokens = MagicMock()
     tokens.from_pretrained.return_value = tokenizer
+    cuda = MagicMock()
+    cuda.memory_allocated.return_value = cuda.max_memory_allocated.return_value = 0
     torch = SimpleNamespace(
+        OutOfMemoryError=MemoryError,
         inference_mode=nullcontext,
         bfloat16=object(),
-        cuda=SimpleNamespace(is_available=lambda: True, is_bf16_supported=lambda: True),
+        cuda=cuda,
     )
     monkeypatch.setitem(sys.modules, "torch", torch)
     monkeypatch.setitem(
         sys.modules, "transformers", SimpleNamespace(AutoTokenizer=tokens, AutoModelForCausalLM=factory)
     )
-    rag._qwen.cache_clear()
+    inference._qwen.cache_clear()
     try:
         with ThreadPoolExecutor(max_workers=4) as pool:
             assert list(pool.map(lambda _: rag.generate("s", "q"), range(4))) == ["ok"] * 4
         assert peak == factory.from_pretrained.call_count == tokens.from_pretrained.call_count == 1
     finally:
-        rag._qwen.cache_clear()
+        inference._qwen.cache_clear()

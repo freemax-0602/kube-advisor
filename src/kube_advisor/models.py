@@ -8,7 +8,8 @@ from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 
 DEMO = "DEMO · тестовые данные · без LLM"
 LIVE = "LIVE · Kubernetes API"
-Mode = Literal["DEMO · тестовые данные · без LLM", "LIVE · Kubernetes API"]
+REPLAY = "REPLAY · сохранённый снимок"
+Mode = Literal["REPLAY · сохранённый снимок", "DEMO · тестовые данные · без LLM", "LIVE · Kubernetes API"]
 Timestamp = Annotated[AwareDatetime, AfterValidator(lambda value: value.astimezone(UTC))]
 Name = Annotated[
     str,
@@ -75,6 +76,7 @@ class Snapshot(BaseModel):
     observed_at: Timestamp
     cluster_id: str
     mode: Mode
+    replay_source: str | None = Field(default=None, max_length=140)
     pods: list[Pod]
     events: list[Event]
     nodes: list[Node]
@@ -92,7 +94,27 @@ class Document(BaseModel):
     source_url: str
     chunk_index: int
     content: str
-    similarity: float
+    similarity: float = Field(allow_inf_nan=False)
+
+
+class MLMetrics(BaseModel):
+    input_tokens: int | None = None
+    generated_tokens: int | None = None
+    total_tokens: int | None = None
+    model_load_time_sec: float | None = None
+    retrieval_time_sec: float | None = None
+    generation_time_sec: float | None = None
+    pipeline_time_sec: float | None = None
+    tokens_per_second: float | None = None
+    peak_vram_gib: float | None = None
+    extra_vram_mib: float | None = None
+    ended_with_eos: bool | None = None
+    truncated: bool | None = None
+
+
+class MLIssue(BaseModel):
+    code: str
+    message: str
 
 
 class Report(BaseModel):
@@ -100,6 +122,7 @@ class Report(BaseModel):
     snapshot_id: str
     observed_at: Timestamp
     mode: Mode
+    replay_source: str | None = Field(default=None, max_length=140)
     object: Target
     uid: str | None
     generation: str = "rules"
@@ -110,13 +133,17 @@ class Report(BaseModel):
     commands: list[str] = Field(default_factory=list)
     recommendations: list[str] = Field(default_factory=list)
     sources: list[Document] = Field(default_factory=list)
+    response_kind: Literal["hypothesis"] | None = None
     response: str | None = None
+    ml_error: MLIssue | None = None
+    metrics: MLMetrics | None = None
 
 
 class NodeReport(BaseModel):
     snapshot_id: str
     observed_at: Timestamp
     mode: Mode
+    replay_source: str | None = Field(default=None, max_length=140)
     generation: str = "rules"
     node: Node
     status: str

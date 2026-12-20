@@ -112,20 +112,44 @@ def test_retrieve_uses_notebook_schema_and_version(monkeypatch):
 
 
 def test_generator_arguments_with_fake_model(monkeypatch):
+    import os
     import sys
     from contextlib import nullcontext
+    from functools import lru_cache
     from types import SimpleNamespace
     from unittest.mock import MagicMock
 
-    from kube_advisor import rag
+    from kube_advisor import inference
+    from kube_advisor.models import MLMetrics
 
     tokenizer, model, inputs = MagicMock(), MagicMock(), MagicMock()
     inputs.input_ids.shape = (1, 10)
+    tokenizer.return_value.input_ids.shape = inputs.input_ids.shape
     tokenizer.return_value.to.return_value = inputs
     tokenizer.decode.return_value = "Ответ"
-    monkeypatch.setattr(rag, "_qwen", lambda: (tokenizer, model))
-    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(inference_mode=nullcontext))
-    assert rag.generate("system", "question") == "Ответ"
+    output = model.generate.return_value.__getitem__.return_value
+    output.numel.return_value = 4
+    output.__getitem__.return_value.item.return_value = 8
+    model.generation_config.eos_token_id = [7, 8]
+    cuda = MagicMock()
+    cuda.memory_allocated.return_value = 2**30
+    cuda.max_memory_allocated.return_value = 2**30 + 2**20
+    monkeypatch.setattr(
+        inference,
+        "_qwen",
+        lru_cache(maxsize=1)(lambda: inference.Loaded(tokenizer, model, None, os.getpid())),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "torch",
+        SimpleNamespace(inference_mode=nullcontext, cuda=cuda, OutOfMemoryError=MemoryError),
+    )
+    metrics = MLMetrics()
+    assert inference.generate("system", "question", metrics) == "Ответ"
+    assert (metrics.input_tokens, metrics.generated_tokens, metrics.total_tokens) == (10, 4, 14)
+    assert metrics.extra_vram_mib == 1 and metrics.ended_with_eos and not metrics.truncated
+    assert metrics.tokens_per_second > 0
+    assert cuda.synchronize.call_count == 2
     tokenizer.apply_chat_template.assert_called_once_with(
         [{"role": "system", "content": "system"}, {"role": "user", "content": "question"}],
         tokenize=False,
@@ -133,6 +157,15 @@ def test_generator_arguments_with_fake_model(monkeypatch):
     )
     assert model.generate.call_args.kwargs == {"max_new_tokens": 512, "do_sample": False, "use_cache": True}
     model.generate.return_value.__getitem__.assert_called_once_with((0, slice(10, None)))
+    output.numel.return_value = 512
+    output.__getitem__.return_value.item.return_value = 0
+    warm = MLMetrics()
+    inference.generate("system", "question", warm)
+    assert warm.model_load_time_sec == 0 and warm.truncated and not warm.ended_with_eos
+    tokenizer.return_value.input_ids.shape = (1, 4097)
+    with pytest.raises(inference.MLFailure, match="4096"):
+        inference.generate("system", "question")
+    assert model.generate.call_count == 2
 
 
 def test_sensitive_model_output_preserves_rule_report():

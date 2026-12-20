@@ -80,6 +80,7 @@ def diagnose_node(snap: Snapshot, name: str) -> NodeReport:
         snapshot_id=snap.snapshot_id,
         observed_at=snap.observed_at,
         mode=snap.mode,
+        replay_source=snap.replay_source,
         node=node,
         status=node_summary(node),
         events=linked_events(snap, node),
@@ -114,7 +115,7 @@ def current_image_message(message: str, image: str | None) -> bool:
     return not references or all(ref == image for ref in references)
 
 
-def inspect_container(report: Report, pod: Pod, c: Container, events: list[Event], prefix: str) -> None:
+def inspect_container(report: Report, c: Container, events: list[Event]) -> None:
     current = c.model_dump(exclude_none=True, exclude={"name"})
     for key, value in current.items():
         report.observations.append(Fact(container=c.name, source=f"Pod/container.{key}", value=str(value)))
@@ -133,10 +134,24 @@ def inspect_container(report: Report, pod: Pod, c: Container, events: list[Event
         report.recommendations.append(label + "сопоставьте причину предыдущего завершения с логами.")
     if c.previous_reason == "OOMKilled" or c.reason == "OOMKilled":
         report.recommendations.append(label + "сверьте лимит памяти и потребление в момент завершения.")
-    if (c.restarts or 0) > 0 or c.previous_reason or c.previous_exit_code is not None:
-        report.commands.append(f"{prefix} logs -n {pod.namespace} {pod.name} -c {c.name} --previous")
     if c.state is None:
         report.missing.append(label + "нет состояния контейнера.")
+
+
+def diagnostic_commands(snapshot: Snapshot, pod: Pod, containers: list[Container]) -> list[str]:
+    """Construct only read-only commands from validated resource names; never parse model text."""
+    prefix = kubectl(snapshot)
+    selector = f"involvedObject.kind=Pod,involvedObject.name={pod.name}"
+    if pod.uid and re.fullmatch("[a-zA-Z0-9-]+", pod.uid):
+        selector += f",involvedObject.uid={pod.uid}"
+    commands = [
+        f"{prefix} describe pod -n {pod.namespace} {pod.name}",
+        f"{prefix} get events -n {pod.namespace} --field-selector {selector}",
+    ]
+    for c in containers:
+        if (c.restarts or 0) > 0 or c.previous_reason or c.previous_exit_code is not None:
+            commands.append(f"{prefix} logs -n {pod.namespace} {pod.name} -c {c.name} --previous")
+    return commands
 
 
 def diagnose(snapshot: Snapshot, target: Target) -> Report:
@@ -152,6 +167,7 @@ def diagnose(snapshot: Snapshot, target: Target) -> Report:
         snapshot_id=snapshot.snapshot_id,
         observed_at=snapshot.observed_at,
         mode=snapshot.mode,
+        replay_source=snapshot.replay_source,
         object=target,
         uid=pod.uid,
     )
@@ -159,12 +175,7 @@ def diagnose(snapshot: Snapshot, target: Target) -> Report:
     for key, value in (("status.phase", pod.phase), ("status.conditions[Ready]", pod.ready)):
         if value:
             report.observations.append(Fact(source=f"Pod/{key}", value=value))
-    prefix = kubectl(snapshot)
-    report.commands.append(f"{prefix} describe pod -n {pod.namespace} {pod.name}")
-    selector = f"involvedObject.kind=Pod,involvedObject.name={pod.name}"
-    if pod.uid and re.fullmatch("[a-zA-Z0-9-]+", pod.uid):
-        selector += f",involvedObject.uid={pod.uid}"
-    report.commands.append(f"{prefix} get events -n {pod.namespace} --field-selector {selector}")
+    report.commands = diagnostic_commands(snapshot, pod, selected)
     events = linked_events(snapshot, pod)
     if target.container:
         events = container_events(pod, selected[0], events)
@@ -173,7 +184,7 @@ def diagnose(snapshot: Snapshot, target: Target) -> Report:
         if value:
             report.observations.append(Fact(source=f"Event/{event.name or '—'}", value=value))
     for c in selected:
-        inspect_container(report, pod, c, container_events(pod, c, events), prefix)
+        inspect_container(report, c, container_events(pod, c, events))
     if not selected:
         report.missing.append("Нет сведений о контейнерах Pod.")
     return report

@@ -5,13 +5,15 @@ import re
 import unicodedata
 from datetime import datetime
 from importlib.resources import files
+from pathlib import Path
 
-from .models import DEMO, Container, Event, Node, Pod, Snapshot
+from .models import DEMO, REPLAY, Container, Event, Node, Pod, Snapshot
 
 _ESCAPE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\x1b\[[0-?]*[ -/]*[@-~]")
 _SENSITIVE = re.compile(
     r"(?i)\b(?:bearer\s+|basic\s+|eyJ[\w-]+\.|(?:[\w.-]*[-_.])?(?:accessToken|refreshToken|clientSecret|password|passwd|token|secret|api[-_]?key|"
     r"authorization|credential|cookie)[\"']?\s*[:=]|[a-z]+://[^\s/@]+:[^\s/@]+@)"
+    r"|(?i:\b(?:postgres(?:ql)?|amqps?)://|\b(?:host|hostaddr|dbname)\s*=\s*\S+\s+(?:host|hostaddr|dbname|port|user)\s*=)"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
 )
 
@@ -143,3 +145,48 @@ def demo_snapshot(namespace: str | None = None) -> Snapshot:
         snapshot_id=f"fixture-v1:{namespace}" if namespace else "fixture-v1",
         observed_at=datetime.fromisoformat(data["observed_at"]),
     )
+
+
+class ReplayError(ValueError):
+    pass
+
+
+def replay_snapshot(namespace: str | None = None, path: Path | None = None) -> Snapshot:
+    """Reload an exported, normalized Snapshot or the built-in fixture without Kubernetes."""
+    if path is None:
+        return demo_snapshot(namespace).model_copy(update={"mode": REPLAY, "replay_source": "demo.json"})
+
+    def redact(value):
+        if isinstance(value, str):
+            return excerpt(value, 2048) if value else value
+        if isinstance(value, list):
+            return [redact(item) for item in value]
+        if isinstance(value, dict):
+            return {redact(k): redact(v) for k, v in value.items()}
+        return value
+
+    limit = 8 * 1024 * 1024
+    try:
+        if not path.is_file():
+            raise ReplayError
+        with path.open("rb") as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise ReplayError
+        raw = json.loads(data)
+        if not isinstance(raw, dict) or not raw.get("snapshot_id"):
+            raise ReplayError
+        if isinstance(raw.get("errors"), dict):
+            known = {"pods", "events", "nodes"}
+            errors = raw["errors"]
+            raw["errors"] = {k: v for k, v in errors.items() if k in known}
+            if errors.keys() - known:
+                raw["errors"]["other"] = "Дополнительная ошибка сбора в исходном снимке."
+        snap = Snapshot.model_validate(redact(raw))
+    except (OSError, ValueError, TypeError, RecursionError):
+        raise ReplayError("REPLAY: нужен доступный JSON Snapshot v1 до 8 MiB с идентификатором.") from None
+    if namespace is not None:
+        snap.pods = [p for p in snap.pods if p.namespace == namespace]
+        snap.events = [e for e in snap.events if e.namespace in (None, namespace)]
+    snap.mode, snap.replay_source = REPLAY, f"file:{excerpt(path.name, 128) or 'Snapshot'}"
+    return snap

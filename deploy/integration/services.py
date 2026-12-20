@@ -1,13 +1,14 @@
 """Provision and verify only the databases belonging to this stand."""
 
-import base64
+import asyncio
 import json
 import re
 import ssl
+import time
 from pathlib import Path
-from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
 from uuid import UUID
 
+import httpx
 import psycopg
 from errors import StandError
 from psycopg import sql
@@ -23,6 +24,21 @@ HERE = Path(__file__).resolve().parent
 DATABASE = "kube_advisor_test"
 VHOST = "diagnostic-test-local"
 SEED = UUID("00000000-0000-4000-8000-000000000003")
+
+
+def management_error(exc):
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        suffix = " Check administrator credentials and permissions." if code in (401, 403) else ""
+        return StandError(f"RabbitMQ Management HTTP {code}.{suffix}")
+    cause = exc
+    while cause is not None:
+        if isinstance(cause, ssl.SSLError) or "certificate verify failed" in str(cause).lower():
+            return StandError(
+                "RabbitMQ Management TLS verification failed. Check the CA and server certificate."
+            )
+        cause = cause.__cause__
+    return StandError("RabbitMQ Management HTTPS unavailable. Check the endpoint and service health.")
 
 
 class Services:
@@ -102,22 +118,22 @@ class Services:
                 (SEED, *(Jsonb(obj.model_dump(mode="json")) for obj in (req, snap, report))),
             )
 
-    def management(self, path, data=None, method=None):
-        credential = "stand_admin:" + self.password("rabbitmq/password")
-        headers = {
-            "Authorization": "Basic " + base64.b64encode(credential.encode()).decode(),
-            "Content-Type": "application/json",
+    def management_options(self):
+        return {
+            "base_url": f"https://127.0.0.1:{self.ports['IT_MANAGEMENT_PORT']}/api/",
+            "auth": ("stand_admin", self.password("rabbitmq/password")),
+            "verify": ssl.create_default_context(cafile=self.ca),
+            "trust_env": False,
         }
-        url = f"https://127.0.0.1:{self.ports['IT_MANAGEMENT_PORT']}/api/{path}"
-        request = Request(
-            url, headers=headers, method=method, data=json.dumps(data).encode() if data is not None else None
-        )
-        opener = build_opener(
-            ProxyHandler({}), HTTPSHandler(context=ssl.create_default_context(cafile=self.ca))
-        )
-        with opener.open(request, timeout=8) as response:
-            body = response.read()
-            return json.loads(body) if body else None
+
+    def management(self, path, data=None, method="GET"):
+        try:
+            with httpx.Client(**self.management_options(), timeout=8) as client:
+                response = client.request(method, path, json=data)
+                response.raise_for_status()
+                return response.json() if response.content else None
+        except httpx.HTTPError as exc:
+            raise management_error(exc) from None
 
     def init_broker(self):
         # Same generated users, same local vhost. RabbitMQ merges durable definitions.
@@ -140,6 +156,7 @@ class Services:
             found = self.management(f"permissions/{VHOST}/{perm['user']}")
             if not all(found.get(k) == v for k, v in perm.items()):
                 raise StandError("Unexpected test role permissions.")
+        policies = {}
         for binding in topology["bindings"]:
             exchange, queue = binding["source"], binding["destination"]
             q = self.management(f"queues/{VHOST}/{queue}")
@@ -154,8 +171,66 @@ class Services:
             ):
                 raise StandError("Unexpected queue, exchange or binding.")
             expected = next(p for p in topology["policies"] if re.fullmatch(p["pattern"], queue))
-            if q.get("policy") != expected["name"]:
-                raise StandError(f"Expected policy {expected['name']} on {queue}.")
-            found = self.management(f"policies/{VHOST}/{expected['name']}")
-            if not all(found.get(k) == v for k, v in expected.items()):
-                raise StandError("Unexpected queue policy.")
+            policies[queue] = expected
+        self.check_policies(policies)
+
+    def check_policies(self, policies):
+        async def verify():
+            async with httpx.AsyncClient(**self.management_options()) as client:
+
+                async def read(path, *, timeout):
+                    response = await client.get(path, timeout=timeout)
+                    response.raise_for_status()
+                    return response.json()
+
+                try:
+                    await self.wait_policies(policies, read)
+                except httpx.HTTPError as exc:
+                    raise management_error(exc) from None
+
+        asyncio.run(verify())
+
+    @staticmethod
+    async def wait_policies(policies, read, pause=asyncio.sleep):
+        deadline = time.monotonic() + 15
+        pending = dict(policies)
+        reason = "assignment pending"
+
+        async def fetch(path):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            async with asyncio.timeout(remaining):
+                return await read(path, timeout=min(8, remaining))
+
+        while pending:
+            for queue, expected in list(pending.items()):
+                name = expected["name"]
+                try:
+                    definition = await fetch(f"policies/{VHOST}/{name}")
+                    if not all(definition.get(k) == v for k, v in expected.items()):
+                        raise StandError(f"Incorrect definition of policy {name} for {queue}.")
+                    info = await fetch(f"queues/{VHOST}/{queue}")
+                    assigned = info.get("policy")
+                    effective = info.get("effective_policy_definition")
+                    if assigned not in (None, "", name):
+                        raise StandError(f"Unexpected policy assigned to {queue}, expected {name}.")
+                    if effective and effective != expected["definition"]:
+                        raise StandError(f"Incorrect effective policy for {queue}, expected {name}.")
+                    if assigned == name and effective == expected["definition"]:
+                        if time.monotonic() <= deadline:
+                            del pending[queue]
+                        continue
+                    reason = "assignment or effective definition pending"
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code not in (404, 503):
+                        raise
+                    reason = f"Management HTTP {exc.response.status_code}"
+                except (TimeoutError, httpx.TimeoutException):
+                    reason = "Management request timed out"
+            if pending:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    targets = ", ".join(f"{q} ({p['name']})" for q, p in pending.items())
+                    raise StandError(f"RabbitMQ policies not ready after 15 seconds: {targets}; {reason}.")
+                await pause(min(1, remaining))

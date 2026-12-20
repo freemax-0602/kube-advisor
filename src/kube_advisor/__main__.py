@@ -1,6 +1,7 @@
 import argparse
 import sys
 from functools import partial
+from pathlib import Path
 
 
 def main() -> int:
@@ -9,6 +10,8 @@ def main() -> int:
     doctor = actions.add_parser("doctor")
     for probe in ("kubernetes", "postgres", "rabbitmq"):
         doctor.add_argument("--check-" + probe, action="store_true")
+    for name in ("rag", "inference", "json"):
+        doctor.add_argument("--" + name, action="store_true")
     consumer = actions.add_parser("consumer")
     consumer.add_argument("--rag", action="store_true", help="RAG для сохранённых LIVE-снимков")
     kinds = actions.add_parser("diagnose").add_subparsers(dest="kind", required=True)
@@ -23,9 +26,11 @@ def main() -> int:
     for cmd in (pod, node, tui):
         cmd.add_argument("-n", "--namespace", default=None if cmd is tui else "default")
         source = cmd.add_mutually_exclusive_group(required=True)
+        source.add_argument("--replay", action="store_true", help="Диагностика локального снимка")
+        cmd.add_argument("--snapshot", type=Path, help="Файл нормализованного Snapshot v1 для REPLAY")
         source.add_argument("--demo", action="store_true")
         source.add_argument("--context", help="Явный live context из kubeconfig")
-        cmd.add_argument("--rag", action="store_true", help="Локальная Qwen и PostgreSQL в live-режиме")
+        cmd.add_argument("--rag", action="store_true", help="Локальная Qwen и PostgreSQL для LIVE или REPLAY")
         cmd.add_argument("--top-k", type=int, choices=range(1, 6))
     args = parser.parse_args()
     if args.action == "doctor":
@@ -33,6 +38,7 @@ def main() -> int:
 
         return run(
             {name for name in ("kubernetes", "postgres", "rabbitmq") if getattr(args, "check_" + name)}
+            | {name for name in ("rag", "inference") if getattr(args, name)}
         )
     if args.action == "consumer":
         import asyncio
@@ -47,17 +53,21 @@ def main() -> int:
         return 0
     from .diagnostics import Diagnostics, MissingResource, diagnose_node
     from .models import Target
-    from .snapshot import demo_snapshot
+    from .snapshot import ReplayError, demo_snapshot, replay_snapshot
 
+    if args.snapshot and not args.replay:
+        parser.error("--snapshot требует --replay.")
     if (args.demo and args.rag) or (args.top_k and not args.rag):
-        parser.error("--rag требует --context, --top-k требует --rag.")
+        parser.error("--rag требует --context или --replay, --top-k требует --rag.")
     if args.rag and getattr(args, "kind", None) == "node":
         parser.error("--rag доступен для диагностики Pod.")
-    from .collector import live_snapshot
-
     if args.demo:
         source = partial(demo_snapshot, args.namespace)
+    elif args.replay:
+        source = partial(replay_snapshot, args.namespace, args.snapshot)
     else:
+        from .collector import live_snapshot
+
         source = partial(live_snapshot, namespace=args.namespace or "default", context=args.context)
     enrich = None
     if args.rag:
@@ -74,7 +84,13 @@ def main() -> int:
             print(diagnose_node(service.source(), args.name).model_dump_json(indent=2))
         else:
             target = Target(name=args.name, namespace=args.namespace, container=args.container)
-            print(service.analyze(service.source(), target).model_dump_json(indent=2))
+            report = service.analyze(service.source(), target)
+            print(report.model_dump_json(indent=2))
+            if report.ml_error:
+                return 2
+    except ReplayError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     except (MissingResource, RuntimeError, ValueError) as exc:
         print(exc if not isinstance(exc, ValueError) else "Недопустимое имя ресурса.", file=sys.stderr)
         return 2

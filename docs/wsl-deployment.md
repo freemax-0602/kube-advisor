@@ -1,6 +1,6 @@
 # Запуск в WSL2 Ubuntu 24.04
 
-Команды рассчитаны на Windows 11, WSL2 Ubuntu 24.04, Python 3.12, 32 GB RAM и одну RTX 3060 12 GB. Выполняйте их из корня рабочей копии **с файлами этапа 2**. Пока изменения остаются незакоммиченными на Mac, одно переключение на имя ветки в WSL их не перенесёт.
+Команды рассчитаны на Windows 11, WSL2 Ubuntu 24.04, Python 3.12, 32 GB RAM и одну RTX 3060 12 GB. Выполняйте их из корня рабочей копии **с изменениями этапа 4**. Для существующего стека CUDA начните с единой последовательности REPLAY. Она использует текущую ML-среду без установки в неё пакетов. [Запуск и приёмка ML](ml-runtime.md)
 
 ## Лёгкое окружение и автономная проверка
 
@@ -30,11 +30,11 @@ python -m uvicorn --factory kube_advisor.api:demo_app --host 127.0.0.1 --port 80
 
 | Компонент | Установка | Что требуется при запуске |
 |---|---|---|
-| CLI, TUI, базовый API | `python -m pip install -e .` | Явный demo или live entry point |
+| CLI, TUI, базовый API | `python -m pip install -e .` | DEMO, REPLAY или явно выбранный LIVE |
 | Collector | `python -m pip install -e '.[cluster]'` | Разрешённый context и права list |
 | API заданий, Consumer | `python -m pip install -e '.[messaging]'` | AMQPS, PostgreSQL с таблицей и нужными правами |
-| Consumer/CLI с ML | `python -m pip install -e '.[rag]'` | Совместимый PyTorch CUDA, локальные E5/Qwen, PostgreSQL + pgvector |
-| Тесты | `python -m pip install -e '.[test]'` | Синтетические объекты; одна проверка реальных сервисов требует явного запуска |
+| Consumer/CLI с ML | Исходники через PYTHONPATH в проверенной среде или отдельный venv по инструкции ML | Профиль rag-wsl для torch 2.15.0+cu132, Transformers 5.27.1 и Sentence Transformers 6.3.0 |
+| Тесты | `python -m pip install -e '.[test]'` | Синтетические объекты; два сценария реальных сервисов требуют явного запуска |
 
 Файл .env.example перечисляет имена параметров. Передайте значения через окружение процесса из принятого у вас хранилища. Запускайте API и Consumer в отдельных терминалах с разными AMQP учётными данными. CLI не загружает файл .env автоматически.
 
@@ -83,15 +83,15 @@ curl -sS "http://127.0.0.1:8000/api/v1/jobs/$audit_id"
 
 ## GPU и завершение
 
-На Windows требуется драйвер NVIDIA с поддержкой WSL. Для выбора сборки PyTorch учитывайте совместимость драйвера и GPU. После подготовки CUDA-совместимого окружения установите extra rag и проверьте doctor. Проверка метаданных пакетов на Linux не заменяет запуск CUDA-ядра. [CUDA в WSL](https://learn.microsoft.com/en-us/windows/ai/directml/gpu-cuda-in-wsl) · [Установка PyTorch](https://pytorch.org/get-started/locally/)
+На Windows требуется драйвер NVIDIA с поддержкой WSL. Для выбора сборки PyTorch учитывайте совместимость драйвера и GPU. Сохраните установленную CUDA-сборку. Для REPLAY и проверки модели используйте отдельный порядок запуска с локальным кешем. [ML runtime](ml-runtime.md) [CUDA в WSL](https://learn.microsoft.com/en-us/windows/ai/directml/gpu-cuda-in-wsl) · [Установка PyTorch](https://pytorch.org/get-started/locally/)
 
 ```bash
-python -m pip install -e '.[cluster,messaging,rag]'
+# В подготовленном окружении с ML и messaging, при включении очередного LIVE режима
 python -m kube_advisor doctor
 python -m kube_advisor consumer --rag
 ```
 
-Для прямого анализа одного Pod доступны параметры `--rag --top-k 1` в LIVE CLI/TUI. Запускайте один процесс генерации на физическую GPU. Doctor показывает cuda, bf16, VRAM в GiB и cached_main. Если модели нет локально, inference сообщает об ограничении. DEMO остаётся на правилах.
+Для прямого анализа одного Pod доступны параметры `--rag --top-k 1` в REPLAY и LIVE CLI/TUI. Запускайте один процесс генерации на физическую GPU. Doctor показывает cuda, bf16, VRAM в GiB и cached_main. Если модели нет локально, inference сообщает об ограничении. DEMO остаётся на правилах.
 
 Для штатного завершения прекратите постановку новых заданий, завершите API через Ctrl+C, дождитесь обработки нужных queued/running и отправьте Consumer Ctrl+C или SIGTERM. Consumer завершает активную доставку. Оставшиеся persistent messages обрабатываются при следующем запуске. В TUI нажмите Q, затем завершите shell-окружение командой `deactivate`.
 
@@ -104,5 +104,5 @@ python -m kube_advisor consumer --rag
 | LIVE не показывает Node | Посмотрите errors для nodes и RBAC. HTTP 403 оставляет состояние неизвестным. |
 | POST возвращает 503, запись pending | Проверьте TLS SAN/CA, vhost, роль издателя, exchange, binding, таблицу и права. Повторите тот же UUID после восстановления. |
 | Состояние queued не меняется | Проверьте Consumer, его vhost и DSN той же БД, права чтения очереди и topology/DLQ. |
-| CUDA недоступна или cached_main=false | Проверьте Windows driver, тип сборки torch и расположение локальных snapshot-файлов. Doctor не загружает веса и не проверяет их содержимое. |
-| generation=rules при --rag | Поле missing различает пустой retrieval, ошибку доступа к индексу, недоступность модели или отклонение ответа. Проверьте версию 1.31, embedding_model и размерность. |
+| CUDA недоступна или cached_main=false | Проверьте Windows driver, тип сборки torch и расположение локальных snapshot-файлов. Обычный doctor проверяет наличие файлов. doctor --inference загружает локальную модель и генерирует ответ. |
+| generation=rules при --rag | Поле ml_error содержит код и причину деградации, а прямой CLI возвращает 2. Проверьте версию 1.31, embedding_model и размерность. |

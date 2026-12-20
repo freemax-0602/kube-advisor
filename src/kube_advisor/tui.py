@@ -1,6 +1,7 @@
 """Терминальный интерфейс одного снимка. Сетевой ввод выполняется вне event loop."""
 
 import asyncio
+from time import perf_counter
 from typing import ClassVar
 
 from rich.text import Text
@@ -11,20 +12,45 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import DataTable, Footer, Static
 
 from .diagnostics import Diagnostics, cluster_summary, problem
+from .ml_errors import progress
 from .models import Report, Snapshot, Target
+from .snapshot import ReplayError
 
 
 def report_text(report: Report) -> str:
     obj = report.object
-    lines = [f"{obj.namespace}/{obj.name} · {obj.container or 'все контейнеры'}", report.generation]
+    lines = [
+        f"{obj.namespace}/{obj.name} · {obj.container or 'все контейнеры'}",
+        "RAG + Qwen" if report.generation == "rag-qwen" else "Rules",
+    ]
+    if report.ml_error:
+        lines.append(f"RAG + Qwen недоступен [{report.ml_error.code}]. Показаны наблюдения и правила.")
+    metrics = report.metrics
+    if metrics is not None:
+        if metrics.model_load_time_sec is not None:
+            lines.append(
+                f"Загрузка Qwen: {metrics.model_load_time_sec:.3f} с"
+                if metrics.model_load_time_sec
+                else "Qwen в кеше процесса"
+            )
+        if metrics.retrieval_time_sec is not None:
+            lines.append(f"Retrieval: {metrics.retrieval_time_sec:.3f} с")
+        if metrics.generation_time_sec is not None:
+            lines.append(f"Генерация: {metrics.generation_time_sec:.3f} с")
     sections = [
         ("Наблюдения", [f"{f.source}  {f.value}" for f in report.observations]),
         ("Вероятная причина", report.hypotheses),
         ("Недостающие данные", report.missing),
         ("Команды проверки", report.commands),
         ("Рекомендации", report.recommendations),
-        ("Документация", [f"{d.title} · {d.source_url}" for d in report.sources]),
-        ("Ответ модели", [report.response] if report.response else []),
+        (
+            "Документация",
+            [
+                f"[DOC-{i}] {d.title} · chunk {d.chunk_index} · similarity {d.similarity:.4f} · {d.source_url}"
+                for i, d in enumerate(report.sources, 1)
+            ],
+        ),
+        ("Гипотеза модели", [report.response] if report.response else []),
     ]
     for heading, values in sections:
         if values:
@@ -87,8 +113,8 @@ class Advisor(App):
         index = self.table.cursor_row
         return self.targets[index] if 0 <= index < len(self.targets) else None
 
-    def show_report(self, message: str) -> None:
-        self.query_one("#report", Static).update(Text(message))
+    def show_report(self, message: str, style: str = "") -> None:
+        self.query_one("#report", Static).update(Text(message, style=style))
         self.query_one("#detail", VerticalScroll).scroll_home(animate=False)
 
     def on_resize(self) -> None:
@@ -123,15 +149,21 @@ class Advisor(App):
     async def load_snapshot(self) -> None:
         try:
             snap = await asyncio.to_thread(self.service.source)
-        except (RuntimeError, OSError, LookupError, ValueError, ImportError):
+        except (RuntimeError, OSError, LookupError, ValueError, ImportError) as exc:
             self.query_one("#title", Static).update("Kube-Advisor · ошибка источника")
-            self.show_report("Не удалось получить снимок. R — повторить.")
+            self.show_report(
+                str(exc)
+                if isinstance(exc, ReplayError)
+                else "Источник недоступен. Для LIVE проверьте SDK, kubeconfig, context и права list. R — повторить."
+            )
             return
         finally:
             self.refreshing = False
         self.snapshot = snap
+        engine = "RAG + Qwen" if getattr(self.service, "enrich", None) else "Rules"
+        origin = snap.replay_source or snap.cluster_id
         self.query_one("#title", Static).update(
-            Text(f"Kube-Advisor  │  {snap.mode} · {snap.cluster_id}  │  {snap.observed_at.isoformat()}")
+            Text(f"Kube-Advisor  │  {snap.mode} · {origin}  │  {engine}  │  {snap.observed_at.isoformat()}")
         )
         summary = cluster_summary(snap)
         nodes = "  /  ".join(f"{n.name} Ready={n.ready or '—'}" for n in snap.nodes[:3]) or "нет данных"
@@ -155,20 +187,22 @@ class Advisor(App):
                         c.restarts if c else None,
                     )
                 )
-        for _, target, state, restarts in sorted(
+        for priority, target, state, restarts in sorted(
             rows, key=lambda row: (row[0], row[1].namespace, row[1].name, row[1].container or "")
         ):
             self.targets.append(target)
             self.table.add_row(
                 *(
-                    Text(str(x))
-                    for x in [
-                        target.namespace,
-                        target.name,
-                        target.container or "—",
-                        state or "—",
-                        restarts if restarts is not None else "—",
-                    ]
+                    Text(str(x), style="bold yellow" if column == 3 and priority == 0 else "")
+                    for column, x in enumerate(
+                        [
+                            target.namespace,
+                            target.name,
+                            target.container or "—",
+                            state or "—",
+                            restarts if restarts is not None else "—",
+                        ]
+                    )
                 )
             )
         self.show_report("Выберите Pod и нажмите A." if rows else "Список Pod пуст или недоступен.")
@@ -197,12 +231,28 @@ class Advisor(App):
                 self.pending_analysis = None
                 if revision != self.revision:
                     continue
+
+                def display_phase(message, expected=revision):
+                    if expected == self.revision:
+                        self.show_report(message)
+
+                loop = asyncio.get_running_loop()
+                token = progress.set(
+                    lambda message, callback=display_phase, event_loop=loop: event_loop.call_soon_threadsafe(
+                        callback, message
+                    )
+                )
+                start = perf_counter()
                 try:
                     report = await asyncio.to_thread(self.service.analyze, snapshot, target)
-                    result = report_text(report)
+                    style = "yellow" if report.ml_error else ""
+                    result = f"{report_text(report)}\n\nВремя анализа: {perf_counter() - start:.3f} с"
                 except (RuntimeError, OSError, LookupError, ValueError, ImportError):
+                    style = "yellow"
                     result = "Ошибка диагностики. A — повторить."
+                finally:
+                    progress.reset(token)
                 if revision == self.revision and self.selected == target and snapshot is self.snapshot:
-                    self.show_report(result)
+                    self.show_report(result, style)
         finally:
             self.analyzing = False
