@@ -1,0 +1,3 @@
+---
+cluster_verify_retries: 30
+cluster_verify_delay: 5

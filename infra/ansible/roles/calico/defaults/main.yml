@@ -1,0 +1,6 @@
+---
+calico_version: v3.29.7
+calico_manifest_sha256: a88c69f912cd66242fa387a182e5e633ab8468aa626fde9f92526448671a9cbc
+# Override when the measured IPv4 path MTU is smaller than the minimum NIC MTU.
+calico_underlay_mtu: "{{ groups.kubernetes | map('extract', hostvars, ['preflight_node', 'mtu']) | min }}"
+calico_workdir: "{{ pilot_config_dir }}/calico"

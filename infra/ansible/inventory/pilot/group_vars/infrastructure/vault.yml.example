@@ -1,0 +1,17 @@
+---
+# Copy to an encrypted vault.yml using ansible-vault create/edit.
+# Use distinct, randomly generated base64url passwords (at least 32 characters).
+vault_infra_pg:
+  postgres: ""
+  ks_app: ""
+  ks_migrator: ""
+vault_infra_rmq:
+  ks_admin: ""
+  ks_collector: ""
+  ks_snapshot_worker: ""
+  ks_audit_api: ""
+  ks_audit_worker: ""
+vault_infra_tls:
+  ca: ""
+  postgresql: {cert: "", key: ""}
+  rabbitmq: {cert: "", key: ""}

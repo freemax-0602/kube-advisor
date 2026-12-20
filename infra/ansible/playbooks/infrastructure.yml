@@ -1,0 +1,30 @@
+---
+- name: Deploy the off-cluster infrastructure services
+  hosts: infrastructure
+  become: true
+  any_errors_fatal: true
+  roles:
+    - role: infrastructure_common
+    - role: docker_engine
+      tags: [docker]
+    - role: postgresql
+      tags: [postgresql, prepare]
+    - role: rabbitmq
+      tags: [rabbitmq, prepare]
+    - role: infrastructure_compose
+      tags: [compose]
+  tasks:
+    - name: Reconcile PostgreSQL after health checks
+      ansible.builtin.import_role:
+        name: postgresql
+        tasks_from: configure
+      tags: [configure, pg_configure]
+    - name: Reconcile RabbitMQ after health checks
+      ansible.builtin.import_role:
+        name: rabbitmq
+        tasks_from: configure
+      tags: [configure, rmq_configure]
+    - name: Verify infrastructure services
+      ansible.builtin.import_role:
+        name: infrastructure_verify
+      tags: [verify]

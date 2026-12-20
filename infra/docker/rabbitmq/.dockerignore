@@ -1,0 +1,4 @@
+*
+!Dockerfile
+!rabbitmq.conf
+!enabled_plugins

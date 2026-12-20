@@ -1,0 +1,19 @@
+---
+preflight_min_disk_gib: 10
+preflight_min_memory_mib:
+  control_plane: 3000
+  worker: 6000
+preflight_min_kernel: "5.10"
+preflight_urls:
+  - url: https://pkgs.k8s.io/core:/stable:/v1.31/deb/Release
+    accepted: [200]
+  - url: https://download.docker.com/linux/debian/dists/bookworm/Release
+    accepted: [200]
+  - url: https://registry.k8s.io/v2/
+    accepted: [200, 401]
+  - url: https://registry-1.docker.io/v2/
+    accepted: [200, 401]
+  - url: https://auth.docker.io/
+    accepted: [200, 404]
+  - url: https://raw.githubusercontent.com/projectcalico/calico/v3.29.7/manifests/calico-vxlan.yaml
+    accepted: [200]

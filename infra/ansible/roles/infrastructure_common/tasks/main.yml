@@ -1,0 +1,94 @@
+---
+- name: Check target and prerequisites
+  tags: [always]
+  block:
+    - name: Validate target identity
+      ansible.builtin.import_tasks: target.yml
+
+    - name: Require distinct service identities and a dedicated project directory
+      ansible.builtin.assert:
+        that:
+          - infra_root is match('^/opt/kubesentinel/[a-z][a-z0-9_-]*$')
+          - infra_project is match('^[a-z][a-z0-9_-]*$')
+          - infra_database is match('^[a-z][a-z0-9_]*$')
+          - infra_database not in ['postgres', 'template0', 'template1']
+          - ([infra_app, infra_owner, infra_migrator, 'postgres'] | unique | length) == 4
+          - ([infra_app, infra_owner, infra_migrator] | reject('match', '^[a-z][a-z0-9_]{0,62}$') | list | length) == 0
+          - infra_admin is match('^[a-z][a-z0-9_]{0,62}$') and infra_admin != 'guest'
+          - infra_admin not in infra_broker_users and 'guest' not in infra_broker_users
+          - infra_vhost is match('^/[a-z][a-z0-9_-]*$')
+
+    - name: Inspect data filesystem headroom
+      ansible.builtin.command: df -Pm /var/lib /opt
+      register: infrastructure_common_df
+      changed_when: false
+
+    - name: Require capacity for Pilot
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.memtotal_mb >= 3500
+          - ansible_facts.processor_vcpus >= 2
+          - item.split()[3] | int >= 6144
+      loop: "{{ infrastructure_common_df.stdout_lines[1:] }}"
+
+    - name: Inspect existing runtime and listeners
+      ansible.builtin.script: inspect_host.py {{ private_ip }} {{ infra_project }}
+      args:
+        executable: /usr/bin/python3
+      changed_when: false
+
+    - name: Verify repository and registry access
+      ansible.builtin.uri:
+        url: "{{ item }}"
+        status_code: [200, 401]
+        timeout: 15
+      loop:
+        - https://download.docker.com/linux/debian/dists/bookworm/Release
+        - https://registry-1.docker.io/v2/
+
+    - name: Check required top-level Vault variable names
+      ansible.builtin.assert:
+        that: missing_vault_names | length == 0
+        fail_msg: >-
+          Missing top-level Vault variables: {{ missing_vault_names | sort | join(', ') }}.
+          Edit inventory/pilot/group_vars/infrastructure/vault.yml using ansible-vault edit.
+          Follow vault.yml.example and run with the pilot inventory.
+      vars:
+        missing_vault_names: >-
+          {{ ['vault_infra_pg', 'vault_infra_rmq', 'vault_infra_tls']
+             | difference(query('ansible.builtin.varnames', '^vault_infra_(pg|rmq|tls)$')) }}
+
+    - name: Validate Vault input
+      ansible.builtin.assert:
+        that:
+          - infra_pg_credentials.keys() | sort == ['postgres', infra_app, infra_migrator] | sort
+          - infra_rmq_credentials.keys() | sort == ([infra_admin] + (infra_broker_users.keys() | list)) | sort
+          - passwords | reject('match', '^[A-Za-z0-9_-]{32,128}$') | list | length == 0
+          - passwords | unique(case_sensitive=true) | length == passwords | length
+          - infra_tls.ca is search('BEGIN CERTIFICATE')
+          - infra_tls.postgresql.cert is search('BEGIN CERTIFICATE')
+          - infra_tls.postgresql.key is search('PRIVATE KEY')
+          - infra_tls.rabbitmq.cert is search('BEGIN CERTIFICATE')
+          - infra_tls.rabbitmq.key is search('PRIVATE KEY')
+      vars:
+        passwords: "{{ (infra_pg_credentials.values() | list) + (infra_rmq_credentials.values() | list) }}"
+      no_log: true
+
+- name: Prepare service host
+  tags: [common]
+  when: "'preflight' not in ansible_run_tags or 'common' in ansible_run_tags"
+  block:
+    - name: Install administration libraries
+      ansible.builtin.apt:
+        name: [ca-certificates, openssl, python3-psycopg2, python3-requests]
+        cache_valid_time: 86400
+        state: present
+
+    - name: Prepare private service directories
+      ansible.builtin.file:
+        path: "{{ infra_root }}/{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      loop: ['.', bin, backups, build, secrets, state]

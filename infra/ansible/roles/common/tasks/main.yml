@@ -1,0 +1,124 @@
+---
+- name: Install Linux dependencies
+  ansible.builtin.apt:
+    name: [ca-certificates, curl, iproute2, iptables, conntrack, socat, ethtool, openssl, kmod]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Set node hostname
+  ansible.builtin.hostname:
+    name: "{{ inventory_hostname }}"
+
+- name: Let Ansible maintain node aliases across cloud-init reboots
+  ansible.builtin.copy:
+    dest: /etc/cloud/cloud.cfg.d/99-kubesentinel-hosts.cfg
+    content: "manage_etc_hosts: false\n"
+    mode: "0644"
+
+- name: Remove obsolete loopback alias for this node only
+  ansible.builtin.replace:
+    path: /etc/hosts
+    regexp: '^([ \t]*127\.[0-9.]+[ \t]+(?:[^#\n]*?[ \t])?){{ inventory_hostname | regex_escape }}(?=[ \t#]|$)'
+    replace: '\1'
+
+- name: Remove a loopback record left without aliases
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^[ \t]*127\.[0-9.]+[ \t]*(?:#.*)?$'
+    state: absent
+
+- name: Maintain private node name resolution
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    insertbefore: BOF
+    marker: "# {mark} KubeSentinel pilot nodes"
+    block: |
+      {% for node in groups.kubernetes | sort %}
+      {{ hostvars[node].private_ip }} {{ node }}
+      {% endfor %}
+
+- name: Verify private IPv4 resolution for every node
+  ansible.builtin.command:
+    argv: [getent, ahostsv4, "{{ item }}"]
+  register: common_resolution
+  loop: "{{ groups.kubernetes }}"
+  changed_when: false
+  failed_when: common_resolution.rc != 0 or common_resolution.stdout.split()[0] != hostvars[item].private_ip
+
+- name: Prepare root-owned configuration directory
+  ansible.builtin.file:
+    path: "{{ pilot_config_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Disable persistent fstab swap entries
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^([ \t]*[^#\s]+[ \t]+\S+[ \t]+swap[ \t]+.*)$'
+    replace: '# KubeSentinel swap disabled: \1'
+
+- name: Inspect persistent native swap units  # noqa: command-instead-of-module -- systemd_service cannot enumerate swap units
+  ansible.builtin.command: systemctl list-unit-files --type=swap --state=enabled --no-legend
+  register: common_swap_units
+  changed_when: false
+  # Bookworm's systemctl returns 1 without output when no unit matches the filters.
+  failed_when: >-
+    common_swap_units.rc != 0 and not
+    (common_swap_units.rc == 1 and common_swap_units.stdout == '' and common_swap_units.stderr == '')
+
+- name: Disable persistent swap units
+  ansible.builtin.systemd_service:
+    name: "{{ item.split()[0] }}"
+    enabled: false
+    state: stopped
+  loop: "{{ common_swap_units.stdout_lines }}"
+
+- name: Inspect active swap
+  ansible.builtin.command: swapon --show=NAME --noheadings
+  register: common_swap
+  changed_when: false
+
+- name: Turn off active swap
+  ansible.builtin.command: swapoff --all
+  when: common_swap.stdout | length > 0
+  changed_when: true
+
+- name: Persist kernel modules
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/kubesentinel.conf
+    content: "{{ common_modules | join('\n') }}\n"
+    mode: "0644"
+
+- name: Inspect available kernel module state
+  ansible.builtin.stat:
+    path: "/sys/module/{{ item }}"
+  loop: "{{ common_modules }}"
+  register: common_loaded
+
+- name: Load missing modules
+  ansible.builtin.command:
+    argv: [modprobe, "{{ item.item }}"]
+  loop: "{{ common_loaded.results }}"
+  when: not item.stat.exists
+  changed_when: true
+
+- name: Persist kernel network settings
+  ansible.builtin.template:
+    src: sysctl.conf.j2
+    dest: /etc/sysctl.d/90-kubesentinel.conf
+    mode: "0644"
+
+- name: Read live kernel network settings
+  ansible.builtin.command:
+    argv: [sysctl, -n, "{{ item.key }}"]
+  loop: "{{ common_sysctls | dict2items }}"
+  changed_when: false
+  register: common_live
+
+- name: Reconcile differing live settings
+  ansible.builtin.command:
+    argv: [sysctl, -w, "{{ item.item.key }}={{ item.item.value }}"]
+  loop: "{{ common_live.results }}"
+  when: item.stdout != item.item.value | string
+  changed_when: true

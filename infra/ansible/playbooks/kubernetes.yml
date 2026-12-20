@@ -1,0 +1,36 @@
+---
+- name: Check both nodes before changing either one
+  ansible.builtin.import_playbook: preflight.yml
+
+- name: Prepare Kubernetes nodes
+  hosts: kubernetes
+  become: true
+  any_errors_fatal: true
+  roles:
+    - role: common
+      tags: [common]
+    - role: containerd
+      tags: [containerd]
+    - role: kubernetes_packages
+      tags: [kubernetes_packages]
+
+- name: Bootstrap the private control plane and network
+  hosts: control_plane
+  become: true
+  any_errors_fatal: true
+  roles:
+    - role: control_plane
+      tags: [control_plane]
+    - role: calico
+      tags: [calico]
+
+- name: Register workers
+  hosts: workers
+  become: true
+  any_errors_fatal: true
+  roles:
+    - role: worker
+      tags: [worker]
+
+- name: Verify after worker registration
+  ansible.builtin.import_playbook: verify.yml

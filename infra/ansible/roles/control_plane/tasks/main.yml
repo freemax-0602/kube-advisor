@@ -1,0 +1,77 @@
+---
+- name: Prepare first control plane
+  when: not preflight_node.joined
+  block:
+    - name: Check API port is unused before init
+      ansible.builtin.wait_for:
+        host: "{{ control_ip }}"
+        port: 6443
+        state: stopped
+        timeout: 3
+
+    - name: Render private kubeadm configuration
+      ansible.builtin.template:
+        src: kubeadm-init.yaml.j2
+        dest: "{{ pilot_config_dir }}/kubeadm-init.yaml"
+        mode: "0600"
+
+    - name: Validate kubeadm configuration
+      ansible.builtin.command:
+        argv: [kubeadm, config, validate, --config, "{{ pilot_config_dir }}/kubeadm-init.yaml"]
+      changed_when: false
+
+    - name: List expected images
+      ansible.builtin.command:
+        argv: [kubeadm, config, images, list, --config, "{{ pilot_config_dir }}/kubeadm-init.yaml"]
+      register: control_plane_images
+      changed_when: false
+      failed_when: control_plane_images.rc != 0 or sandbox_image not in control_plane_images.stdout_lines
+
+    - name: Inspect local CRI image cache
+      ansible.builtin.command:
+        argv: [crictl, --runtime-endpoint, "{{ cri_socket }}", images, -o, json]
+      register: control_plane_cache
+      changed_when: false
+
+    - name: Pull missing bootstrap images
+      ansible.builtin.command:
+        argv: [kubeadm, config, images, pull, --config, "{{ pilot_config_dir }}/kubeadm-init.yaml"]
+      when: >-
+        control_plane_images.stdout_lines | difference((control_plane_cache.stdout | from_json).images
+        | map(attribute='repoTags') | flatten) | length > 0
+      changed_when: true
+
+    - name: Initialize control plane
+      ansible.builtin.command:
+        argv: [flock, -n, /run/lock/kubesentinel-kubeadm.lock, kubeadm, init, --skip-token-print, --config, "{{ pilot_config_dir }}/kubeadm-init.yaml"]
+      no_log: true
+      changed_when: true
+
+- name: Restrict admin kubeconfig permissions
+  ansible.builtin.file:
+    path: /etc/kubernetes/admin.conf
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Wait for private API readiness, including etcd
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['get', '--raw=/readyz?verbose'] }}"
+  register: control_plane_ready
+  changed_when: false
+  until: control_plane_ready.rc == 0
+  retries: 24
+  delay: 5
+
+- name: Check mirror pods for the four control-plane components
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['-n', 'kube-system', 'get', 'pods', '-l', 'tier=control-plane', '-o', 'json'] }}"
+  register: control_plane_static
+  changed_when: false
+  until: >-
+    control_plane_static.rc == 0 and
+    ['etcd', 'kube-apiserver', 'kube-controller-manager', 'kube-scheduler'] | difference(
+    (control_plane_static.stdout | from_json)['items'] | selectattr('status.phase', 'equalto', 'Running')
+    | map(attribute='metadata.labels.component') | list) | length == 0
+  retries: 24
+  delay: 5

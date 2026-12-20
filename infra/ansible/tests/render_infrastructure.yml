@@ -1,0 +1,20 @@
+---
+- name: Render a synthetic Pilot project offline
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../inventory/pilot/group_vars/infrastructure/vars.yml
+  vars:
+    private_ip: 192.0.2.20
+    vault_infra_tls:
+      ca: synthetic-ca
+      postgresql: {cert: synthetic-postgres, key: synthetic-test-placeholder}
+      rabbitmq: {cert: synthetic-broker, key: synthetic-test-placeholder}
+    infrastructure_compose_tags: {postgresql: fixture-db, rabbitmq: fixture-broker}
+  tasks:
+    - name: Render Compose file for validation
+      ansible.builtin.template:
+        src: ../roles/infrastructure_compose/templates/compose.yml.j2
+        dest: "{{ output_dir }}/compose.yaml"
+        mode: "0600"

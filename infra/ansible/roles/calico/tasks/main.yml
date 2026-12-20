@@ -1,0 +1,67 @@
+---
+- name: Validate Calico underlay MTU
+  ansible.builtin.assert:
+    that:
+      - calico_underlay_mtu | int >= 626
+      - calico_underlay_mtu | int <= groups.kubernetes | map('extract', hostvars, ['preflight_node', 'mtu']) | min
+
+- name: Create Calico work directory
+  ansible.builtin.file:
+    path: "{{ calico_workdir }}"
+    state: directory
+    mode: "0700"
+
+- name: Fetch pinned upstream VXLAN manifest
+  ansible.builtin.get_url:
+    url: "https://raw.githubusercontent.com/projectcalico/calico/{{ calico_version }}/manifests/calico-vxlan.yaml"
+    dest: "{{ calico_workdir }}/calico-vxlan.yaml"
+    checksum: "sha256:{{ calico_manifest_sha256 }}"
+    mode: "0600"
+
+- name: Render Pilot overlay
+  ansible.builtin.template:
+    src: kustomization.yaml.j2
+    dest: "{{ calico_workdir }}/kustomization.yaml"
+    mode: "0600"
+
+- name: Build Calico resources
+  ansible.builtin.command:
+    argv: [kubectl, kustomize, "{{ calico_workdir }}"]
+  register: calico_render
+  changed_when: false
+
+- name: Select CRDs and workloads
+  ansible.builtin.set_fact:
+    calico_crds: "{{ calico_render.stdout | from_yaml_all | selectattr('kind', 'equalto', 'CustomResourceDefinition') | list }}"
+    calico_objects: "{{ calico_render.stdout | from_yaml_all | rejectattr('kind', 'equalto', 'CustomResourceDefinition') | list }}"
+
+- name: Reconcile CRDs
+  ansible.builtin.include_tasks: reconcile.yml
+  vars:
+    calico_batch: "{{ calico_crds }}"
+
+- name: Wait for Calico API registration
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['wait', '--for=condition=Established', '--timeout=60s'] + crd_names }}"
+  vars:
+    crd_names: "{{ calico_crds | map(attribute='metadata.name') | map('regex_replace', '^', 'crd/') | list }}"
+  changed_when: false
+
+- name: Inspect existing IP pools before applying workloads
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['get', 'ippools.crd.projectcalico.org', '-o', 'json'] }}"
+  register: calico_pools
+  changed_when: false
+
+- name: Reject incompatible existing pools
+  ansible.builtin.assert:
+    that:
+      - pools | length <= 1
+      - pools | length == 0 or (pools[0].spec.cidr == pod_subnet and pools[0].spec.vxlanMode == 'Always' and pools[0].spec.ipipMode == 'Never')
+  vars:
+    pools: "{{ (calico_pools.stdout | from_json)['items'] }}"
+
+- name: Reconcile Calico data plane and controllers
+  ansible.builtin.include_tasks: reconcile.yml
+  vars:
+    calico_batch: "{{ calico_objects }}"

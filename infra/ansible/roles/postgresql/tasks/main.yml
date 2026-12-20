@@ -1,0 +1,23 @@
+---
+- name: Prepare PostgreSQL context and TLS
+  ansible.builtin.import_role:
+    name: infrastructure_common
+    tasks_from: service_files
+  vars:
+    infrastructure_common_service: postgresql
+
+- name: Install PostgreSQL bootstrap password file
+  ansible.builtin.copy:
+    dest: "{{ infra_root }}/secrets/pg-bootstrap"
+    content: "{{ infra_pg_credentials.postgres }}"
+    owner: root
+    group: "999"
+    mode: "0440"
+  no_log: true
+  diff: false
+
+- name: Install on-demand logical backup tool
+  ansible.builtin.copy:
+    src: backup.sh
+    dest: "{{ infra_root }}/bin/backup.sh"
+    mode: "0700"

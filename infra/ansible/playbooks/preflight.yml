@@ -1,0 +1,9 @@
+---
+- name: Inspect both Kubernetes nodes
+  hosts: kubernetes
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  roles:
+    - role: preflight
+      tags: [always, preflight]

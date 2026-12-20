@@ -1,0 +1,11 @@
+---
+- name: Require the dedicated infrastructure machine and private interface
+  ansible.builtin.assert:
+    that:
+      - groups.infrastructure == [inventory_hostname]
+      - inventory_hostname not in groups.kubernetes
+      - inventory_hostname == 'infra-01'
+      - ansible_facts.hostname == inventory_hostname
+      - private_ip in ansible_facts.all_ipv4_addresses
+      - ansible_facts.distribution == 'Debian' and ansible_facts.distribution_major_version == '12'
+      - ansible_facts.architecture == 'x86_64'

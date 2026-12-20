@@ -1,0 +1,66 @@
+---
+- name: Read expected node registration from the private API
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['get', 'node', inventory_hostname, '--ignore-not-found', '-o', 'json'] }}"
+  delegate_to: "{{ control_host }}"
+  register: preflight_registration
+  changed_when: false
+
+- name: Check local and API registration agree
+  ansible.builtin.assert:
+    that:
+      - preflight_node.joined == (preflight_registration.stdout | length > 0)
+    fail_msg: "Local kubelet and target API disagree for {{ inventory_hostname }}. Inspect before retry."
+
+- name: Authenticate existing kubelet to the target API
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - --kubeconfig=/etc/kubernetes/kubelet.conf
+      - "--server=https://{{ api_endpoint }}"
+      - --request-timeout=15s
+      - get
+      - node
+      - "{{ inventory_hostname }}"
+      - -o
+      - json
+  register: preflight_self
+  changed_when: false
+  when: preflight_node.joined
+
+- name: Verify node identity before configuration changes
+  ansible.builtin.assert:
+    that:
+      - node.metadata.uid == (preflight_registration.stdout | from_json).metadata.uid
+      - node.status.nodeInfo.machineID == preflight_node.machine
+      - node.status.nodeInfo.kubeletVersion == kubernetes_version
+      - private_ip in (node.status.addresses | selectattr('type', 'equalto', 'InternalIP') | map(attribute='address'))
+  vars:
+    node: "{{ preflight_self.stdout | from_json }}"
+  when: preflight_node.joined
+
+- name: Verify ready API before preparing an existing cluster
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['get', '--raw=/readyz'] }}"
+  delegate_to: "{{ control_host }}"
+  changed_when: false
+  run_once: true
+
+- name: Read existing kubeadm configuration
+  ansible.builtin.command:
+    argv: "{{ admin_kubectl + ['-n', 'kube-system', 'get', 'cm', 'kubeadm-config', '-o', 'json'] }}"
+  register: preflight_cluster
+  delegate_to: "{{ control_host }}"
+  changed_when: false
+  run_once: true
+
+- name: Reject incompatible existing topology
+  ansible.builtin.assert:
+    that:
+      - config.kubernetesVersion == kubernetes_version
+      - config.controlPlaneEndpoint == api_endpoint
+      - config.networking.podSubnet == pod_subnet
+      - config.networking.serviceSubnet == service_subnet
+      - config.networking.dnsDomain == cluster_domain
+  vars:
+    config: "{{ (preflight_cluster.stdout | from_json).data.ClusterConfiguration | from_yaml }}"

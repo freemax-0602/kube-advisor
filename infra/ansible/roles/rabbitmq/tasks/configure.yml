@@ -1,0 +1,23 @@
+---
+- name: Install broker reconciler
+  ansible.builtin.copy:
+    src: broker.py
+    dest: "{{ infra_root }}/bin/broker.py"
+    mode: "0700"
+
+- name: Reconcile broker identities and access policies
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, "{{ infra_root }}/bin/broker.py"]
+    stdin: "{{ rabbitmq_input | to_json }}"
+  vars:
+    rabbitmq_input:
+      admin: "{{ infra_admin }}"
+      vhost: "{{ infra_vhost }}"
+      passwords: "{{ infra_rmq_credentials }}"
+      users: "{{ infra_broker_users }}"
+      topology: "{{ infra_enable_topology | default(false) | bool }}"
+      rotate: "{{ infra_rotate_credentials | bool }}"
+      previous_admin: "{{ vault_infra_rmq_previous_admin | default('') }}"
+  register: rabbitmq_result
+  changed_when: rabbitmq_result.stdout == 'changed'
+  no_log: true

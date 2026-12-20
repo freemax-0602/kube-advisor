@@ -1,0 +1,74 @@
+---
+- name: Inspect installed host packages
+  ansible.builtin.package_facts:
+    manager: apt
+
+- name: Refuse conflicting runtime packages or implicit upgrades
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.packages.keys() | intersect(['docker.io', 'docker-compose', 'podman-docker', 'containerd', 'runc']) | length == 0
+      - item.key not in ansible_facts.packages or ansible_facts.packages[item.key][0].version == item.value
+    fail_msg: Review existing host runtime before installation or upgrade.
+  loop: "{{ docker_engine_packages | dict2items }}"
+
+- name: Prepare repository keyring
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Install pinned public repository key
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/debian/gpg
+    checksum: sha256:1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
+    dest: /etc/apt/keyrings/kubesentinel-docker.asc
+    mode: "0644"
+
+- name: Configure Docker repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/kubesentinel-engine.list
+    content: "deb [arch=amd64 signed-by=/etc/apt/keyrings/kubesentinel-docker.asc] https://download.docker.com/linux/debian bookworm stable\n"
+    mode: "0644"
+
+- name: Install pinned runtime when incomplete
+  ansible.builtin.apt:
+    name: "{{ docker_engine_packages.items() | map('join', '=') | list }}"
+    update_cache: true
+    install_recommends: false
+    fail_on_autoremove: true
+    policy_rc_d: 101
+  when: docker_engine_packages.keys() | difference(ansible_facts.packages.keys()) | length > 0
+
+- name: Hold runtime packages
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: "{{ docker_engine_packages.keys() | list }}"
+
+- name: Enable engine
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Check listener ownership with the engine running
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/../infrastructure_common/files/inspect_host.py {{ private_ip }} {{ infra_project }}"
+    executable: /usr/bin/python3
+  changed_when: false
+
+- name: Read running engine version as JSON
+  ansible.builtin.command: docker version --format json
+  register: docker_engine_info
+  changed_when: false
+
+- name: Read Compose plugin version
+  ansible.builtin.command: docker compose version --short
+  register: docker_engine_plugin
+  changed_when: false
+
+- name: Require exact server and plugin versions
+  ansible.builtin.assert:
+    that:
+      - (docker_engine_info.stdout | from_json).Server.Version == docker_engine_version
+      - docker_engine_plugin.stdout | trim | regex_replace('^v', '') == docker_engine_compose_version

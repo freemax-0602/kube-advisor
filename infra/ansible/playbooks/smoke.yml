@@ -1,0 +1,124 @@
+---
+- name: Run owner-authorized isolated Pilot smoke tests
+  hosts: control_plane
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tags: [smoke_test]
+  vars:
+    smoke_image: busybox:1.36.1
+    smoke_https_image: curlimages/curl:8.12.1
+    smoke_external_url: https://pkgs.k8s.io/core:/stable:/v1.31/deb/Release
+  tasks:
+    - name: Require explicit smoke opt-in
+      ansible.builtin.assert:
+        that: smoke_approved | default(false) | bool
+        fail_msg: "Run this separate playbook with -e smoke_approved=true after owner approval."
+
+    - name: Verify target cluster before allocating resources
+      ansible.builtin.import_role:
+        name: cluster_verify
+
+    - name: Create uniquely named temporary namespace
+      ansible.builtin.command:
+        argv: "{{ admin_kubectl + ['create', '-f', '-', '-o', 'json'] }}"
+        stdin: |
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            generateName: kubesentinel-smoke-
+            labels:
+              app.kubernetes.io/managed-by: kubesentinel-smoke
+              pod-security.kubernetes.io/enforce: restricted
+      register: smoke_created
+      changed_when: true
+
+    - name: Test network in the allocated namespace
+      vars:
+        smoke_ns: "{{ (smoke_created.stdout | from_json).metadata.name }}"
+        smoke_kubectl: "{{ admin_kubectl + ['-n', smoke_ns] }}"
+      block:
+        - name: Create smoke workloads and ClusterIP
+          ansible.builtin.command:
+            argv: "{{ smoke_kubectl + ['create', '-f', '-'] }}"
+            stdin: "{{ lookup('ansible.builtin.template', '../tests/smoke/workloads.yml.j2') }}"
+          changed_when: true
+
+        - name: Wait for smoke pods
+          ansible.builtin.command:
+            argv: "{{ smoke_kubectl + ['wait', '--for=condition=Ready', 'pods', '--all', '--timeout=12s'] }}"
+          changed_when: false
+          register: smoke_ready
+          until: smoke_ready.rc == 0
+          retries: 24
+          delay: 3
+
+        - name: Read server placement and IP
+          ansible.builtin.command:
+            argv: "{{ smoke_kubectl + ['get', 'pod', 'server', '-o', 'json'] }}"
+          register: smoke_server
+          changed_when: false
+
+        - name: Verify server scheduled on worker
+          ansible.builtin.assert:
+            that: (smoke_server.stdout | from_json).spec.nodeName in groups.workers
+
+        - name: Confirm cross-node client actually landed on the control plane
+          ansible.builtin.command:
+            argv: "{{ smoke_kubectl + ['get', 'pod', 'cross', '-o', 'jsonpath={.spec.nodeName}'] }}"
+          register: smoke_cross_node
+          changed_when: false
+          failed_when: smoke_cross_node.rc != 0 or smoke_cross_node.stdout != control_host
+
+        - name: Resolve service through CoreDNS
+          ansible.builtin.command:
+            argv: "{{ smoke_kubectl + ['exec', 'cross', '--', 'nslookup', 'server.' + smoke_ns + '.svc.' + cluster_domain] }}"
+          changed_when: false
+
+        - name: Verify direct cross-node Pod IP and ClusterIP service
+          ansible.builtin.command:
+            argv: "{{ smoke_kubectl + ['exec', 'cross', '--', 'wget', '-T', '4', '-qO-', 'http://' + item + ':8080'] }}"
+          loop:
+            - "{{ (smoke_server.stdout | from_json).status.podIP }}"
+            - server
+          register: smoke_http
+          until: smoke_http.rc == 0 and 'pilot-ok' in smoke_http.stdout
+          retries: 8
+          delay: 2
+          changed_when: false
+
+        - name: Check HTTPS egress from worker pod
+          ansible.builtin.command:
+            argv: "{{ smoke_kubectl + ['exec', 'local', '-c', 'https', '--', 'curl', '-fsSL', '--max-time', '12', smoke_external_url] }}"
+          changed_when: false
+
+        - name: Apply selective ingress policy
+          ansible.builtin.command:
+            argv: "{{ smoke_kubectl + ['create', '-f', '-'] }}"
+            stdin: "{{ lookup('ansible.builtin.template', '../tests/smoke/policy.yml.j2') }}"
+          changed_when: true
+
+        - name: Verify disallowed cross-node source times out
+          ansible.builtin.command:
+            argv: >-
+              {{ smoke_kubectl + ['exec', 'cross', '--', 'wget', '-T', '3', '-O-',
+              'http://' + (smoke_server.stdout | from_json).status.podIP + ':8080'] }}
+          register: smoke_denied
+          failed_when: smoke_denied.rc == 0 or 'timed out' not in smoke_denied.stderr
+          until: smoke_denied.rc != 0 and 'timed out' in smoke_denied.stderr
+          retries: 8
+          delay: 2
+          changed_when: false
+
+        - name: Verify allowed source still reaches the same server
+          ansible.builtin.command:
+            argv: "{{ smoke_kubectl + ['exec', 'local', '-c', 'test', '--', 'wget', '-T', '4', '-qO-', 'http://server:8080'] }}"
+          register: smoke_allowed
+          changed_when: false
+          failed_when: smoke_allowed.rc != 0 or 'pilot-ok' not in smoke_allowed.stdout
+      always:
+        - name: Delete only this namespace with an API UID precondition
+          ansible.builtin.command:
+            argv: "{{ admin_kubectl + ['delete', '--raw', '/api/v1/namespaces/' + smoke_ns, '-f', '-'] }}"
+            stdin: "{{ {'apiVersion': 'v1', 'kind': 'DeleteOptions', 'preconditions': {'uid': (smoke_created.stdout | from_json).metadata.uid}} | to_json }}"
+          changed_when: true

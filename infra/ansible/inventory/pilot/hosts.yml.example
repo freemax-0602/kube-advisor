@@ -1,0 +1,42 @@
+{
+  "all": {
+    "children": {
+      "kubernetes": {
+        "children": {
+          "control_plane": {
+            "hosts": {
+              "k8s-control-01": {
+                "ansible_host": "10.100.10.10",
+                "private_ip": "10.100.10.10",
+                "ansible_user": "ansible",
+                "ansible_port": 22,
+                "ansible_ssh_common_args": "-o StrictHostKeyChecking=yes -o ProxyJump=ansible@192.0.2.20:22"
+              }
+            }
+          },
+          "workers": {
+            "hosts": {
+              "k8s-worker-01": {
+                "ansible_host": "10.100.10.11",
+                "private_ip": "10.100.10.11",
+                "ansible_user": "ansible",
+                "ansible_port": 22,
+                "ansible_ssh_common_args": "-o StrictHostKeyChecking=yes -o ProxyJump=ansible@192.0.2.20:22"
+              }
+            }
+          }
+        }
+      },
+      "infrastructure": {
+        "hosts": {
+          "infra-01": {
+            "ansible_host": "192.0.2.20",
+            "private_ip": "10.100.10.20",
+            "ansible_user": "ansible",
+            "ansible_port": 22
+          }
+        }
+      }
+    }
+  }
+}

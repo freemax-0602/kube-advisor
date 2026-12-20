@@ -1,0 +1,32 @@
+---
+infra_root: /opt/kubesentinel/infrastructure
+infra_project: kubesentinel-infra
+infra_database: kubesentinel
+infra_vhost: /kubesentinel
+infra_admin: ks_admin
+infra_app: ks_app
+infra_owner: ks_owner
+infra_migrator: ks_migrator
+infra_broker_users:
+  ks_collector: {write: '^cluster[.]snapshots[.]exchange$', read: '^$'}
+  ks_snapshot_worker: {write: '^$', read: '^cluster[.]snapshots$'}
+  ks_audit_api: {write: '^audit[.]requests[.]exchange$', read: '^$'}
+  ks_audit_worker: {write: '^$', read: '^audit[.]requests$'}
+infra_images:
+  postgresql: pgvector/pgvector:1.0.0-pg17-bookworm@sha256:35519c3e550002c96a1365dbca74da31f128f3fa26000fd69ed86f53c414b389
+  rabbitmq: rabbitmq:4.4.1-management@sha256:85febc641981115f3fff59e2192b3a195d3b688ae227dd74dfe9ac2aa0194cfe
+infra_limits:
+  postgresql: {mib: 1536, cpus: 1.25}
+  rabbitmq: {mib: 768, cpus: 0.65}
+infra_versions:
+  postgresql: "17.12"
+  vector: "1.0.0"
+  rabbitmq: "4.4.1"
+infra_rotate_credentials: false
+# Material supplied by the owner. Each leaf certificate needs the infra VM private IP SAN.
+infra_pg_credentials: "{{ vault_infra_pg }}"
+infra_rmq_credentials: "{{ vault_infra_rmq }}"
+infra_tls: "{{ vault_infra_tls }}"
+infra_tls_dirs:
+  postgresql: "{{ infra_root }}/secrets/postgresql-{{ infra_tls.postgresql | combine({'ca': infra_tls.ca}) | to_json(sort_keys=true) | hash('sha256') }}"
+  rabbitmq: "{{ infra_root }}/secrets/rabbitmq-{{ infra_tls.rabbitmq | combine({'ca': infra_tls.ca}) | to_json(sort_keys=true) | hash('sha256') }}"

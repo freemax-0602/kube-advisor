@@ -1,0 +1,74 @@
+---
+- name: Create APT keyring directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Install pinned Docker repository key
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/debian/gpg
+    dest: /etc/apt/keyrings/kubesentinel-docker.asc
+    checksum: "sha256:{{ containerd_key_sha256 }}"
+    mode: "0644"
+
+- name: Configure Bookworm containerd package source
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/kubesentinel-containerd.list
+    content: "deb [arch=amd64 signed-by=/etc/apt/keyrings/kubesentinel-docker.asc] https://download.docker.com/linux/debian bookworm stable\n"
+    mode: "0644"
+  register: containerd_repo
+
+- name: Check whether the pinned package is indexed
+  ansible.builtin.command:
+    argv: [apt-cache, show, "containerd.io={{ containerd_deb_version }}"]
+  register: containerd_index
+  changed_when: false
+  failed_when: containerd_index.rc not in [0, 100]
+
+- name: Record ownership before installing the vendor runtime
+  ansible.builtin.copy:
+    dest: "{{ pilot_config_dir }}/containerd-package"
+    content: "containerd.io\n"
+    mode: "0600"
+
+- name: Install the exact runtime package
+  ansible.builtin.apt:
+    name: "containerd.io={{ containerd_deb_version }}"
+    update_cache: "{{ containerd_repo.changed or containerd_index.rc != 0 or not containerd_index.stdout }}"
+    policy_rc_d: 101
+    fail_on_autoremove: true
+
+- name: Hold containerd version
+  ansible.builtin.dpkg_selections:
+    name: containerd.io
+    selection: hold
+
+- name: Install containerd 1.7 configuration
+  ansible.builtin.template:
+    src: config.toml.j2
+    dest: /etc/containerd/config.toml
+    mode: "0644"
+  notify: Restart pilot containerd
+
+- name: Apply runtime configuration before health checks
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start containerd
+  ansible.builtin.systemd_service:
+    name: containerd
+    enabled: true
+    state: started
+
+- name: Check containerd socket
+  ansible.builtin.wait_for:
+    path: "{{ cri_socket | replace('unix://', '') }}"
+    timeout: 30
+
+- name: Check CRI plugin status
+  ansible.builtin.command: ctr plugins ls
+  changed_when: false
+  register: containerd_plugins
+  until: containerd_plugins.stdout is search('io.containerd.grpc.v1\s+cri\s+[^\n]+\s+ok')
+  retries: 5
+  delay: 2

@@ -20,6 +20,7 @@ parts/
 sdist/
 var/
 wheels/
+*.whl
 share/python-wheels/
 *.egg-info/
 .installed.cfg
@@ -208,6 +209,26 @@ cython_debug/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 
+# React, Vite and TypeScript build dependencies and caches
+/frontend/**/node_modules/
+/frontend/**/.vite/
+/frontend/**/*.tsbuildinfo
+
+# Terraform local configuration, caches, state and saved plans
+**/.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+*.tfvars
+*.tfvars.json
+*.tfplan
+*.tfplan.*
+/infra/terraform/**/tfplan
+/infra/terraform/**/tfplan.json
+/infra/terraform/**/plan.out
+crash.log
+crash.*.log
+
 # Ruff stuff:
 .ruff_cache/
 
@@ -221,3 +242,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local Pilot Ansible inputs and validation caches
+/infra/ansible/inventory/pilot/hosts.yml
+/infra/ansible/terraform-output.json
+/infra/terraform-output.json
+/infra/terraform/terraform-output.json
+/infra/ansible/.ansible/
+*.retry
+
+# Versioned broker sources and local Vault inputs
+!/infra/docker/rabbitmq/
+!/infra/ansible/roles/rabbitmq/
+/infra/ansible/inventory/pilot/group_vars/infrastructure/vault.yml
+.vault-pass*

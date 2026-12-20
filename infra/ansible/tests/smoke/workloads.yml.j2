@@ -1,0 +1,63 @@
+{% for name in ['server', 'local', 'cross'] %}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ name }}
+  namespace: {{ smoke_ns }}
+  labels:
+    smoke: {{ name | to_json }}
+spec:
+  automountServiceAccountToken: false
+  nodeSelector:
+    kubernetes.io/hostname: "{{ control_host if name == 'cross' else groups.workers | first }}"
+{% if name == 'cross' %}
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+      operator: Exists
+{% endif %}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: test
+      image: "{{ smoke_image }}"
+{% if name == 'server' %}
+      command: [sh, -ec, "echo pilot-ok > /tmp/index.html && exec httpd -f -p 8080 -h /tmp"]
+      readinessProbe:
+        httpGet: {path: /, port: 8080}
+{% else %}
+      command: [sleep, "1800"]
+{% endif %}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 5m, memory: 4Mi}
+        limits: {cpu: 100m, memory: 32Mi}
+{% if name == 'local' %}
+    - name: https
+      image: "{{ smoke_https_image }}"
+      command: [sleep, "1800"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 5m, memory: 4Mi}
+        limits: {cpu: 100m, memory: 32Mi}
+{% endif %}
+{% endfor %}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: server
+  namespace: {{ smoke_ns }}
+spec:
+  selector: {smoke: server}
+  ports:
+    - port: 8080
+      targetPort: 8080

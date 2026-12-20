@@ -1,0 +1,39 @@
+---
+- name: Check verify target
+  ansible.builtin.import_role:
+    name: infrastructure_common
+    tasks_from: target
+
+- name: Check health and runtime settings
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, -c, "{{ lookup('ansible.builtin.file', role_path + '/files/verify.py') }}"]
+    stdin: "{{ infrastructure_verify_input | to_json }}"
+  vars:
+    infrastructure_verify_input:
+      project: "{{ infra_project }}"
+      root: "{{ infra_root }}"
+      limits: "{{ infra_limits }}"
+      versions: "{{ infra_versions }}"
+      ip: "{{ private_ip }}"
+      database: "{{ infra_database }}"
+      ca: "{{ infra_tls_dirs.postgresql }}/ca.crt"
+      app: "{{ infra_app }}"
+      password: "{{ infra_pg_credentials[infra_app] }}"
+  changed_when: false
+  no_log: true
+
+- name: Check RabbitMQ accounts, permissions, policies and alarms without mutations
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, "{{ infra_root }}/bin/broker.py"]
+    stdin: "{{ infrastructure_verify_broker | to_json }}"
+  vars:
+    infrastructure_verify_broker:
+      readonly: true
+      admin: "{{ infra_admin }}"
+      vhost: "{{ infra_vhost }}"
+      passwords: "{{ infra_rmq_credentials }}"
+      users: "{{ infra_broker_users }}"
+      topology: "{{ infra_enable_topology | default(false) | bool }}"
+      rotate: false
+  changed_when: false
+  no_log: true

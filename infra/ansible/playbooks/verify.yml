@@ -1,0 +1,9 @@
+---
+- name: Verify the pilot cluster
+  hosts: control_plane
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  roles:
+    - role: cluster_verify
+      tags: [verify]

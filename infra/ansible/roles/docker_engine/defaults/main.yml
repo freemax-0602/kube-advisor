@@ -1,0 +1,9 @@
+---
+docker_engine_version: "29.10.2"
+docker_engine_compose_version: "5.8.1"
+docker_engine_packages:
+  docker-ce: "5:{{ docker_engine_version }}-1~debian.12~bookworm"
+  docker-ce-cli: "5:{{ docker_engine_version }}-1~debian.12~bookworm"
+  containerd.io: 2.4.3-1~debian.12~bookworm
+  docker-compose-plugin: "{{ docker_engine_compose_version }}-1~debian.12~bookworm"
+  docker-buildx-plugin: 0.39.1-1~debian.12~bookworm
