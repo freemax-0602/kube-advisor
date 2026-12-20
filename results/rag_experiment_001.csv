@@ -1,0 +1,4 @@
+,input_tokens,generated_tokens,retrieval_time_sec,generation_time_sec,peak_vram_gib,pipeline_time_sec,tokens_per_second,peak_vram_gib,ended_with_eos,truncated
+Baseline,458,324,0.0,18.465,7.757,18.47,17.55,7.757,True,False
+RAG Top-1,718,304,0.0362,16.46,7.757,16.503,18.47,7.757,True,False
+RAG Top-3,1230,270,0.0393,17.7,7.757,17.745,15.25,7.757,True,False
