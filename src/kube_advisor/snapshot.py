@@ -82,6 +82,7 @@ def event_from(obj: dict) -> Event:
     if ref["kind"] == "Pod" and meta.get("namespace", namespace) != namespace:
         raise ValueError("Event namespace")
     return Event(
+        timestamp=excerpt(obj.get("eventTime") or obj.get("lastTimestamp") or meta.get("creationTimestamp")),
         name=excerpt(meta.get("name")),
         kind=ref["kind"],
         namespace=namespace,
@@ -188,5 +189,9 @@ def replay_snapshot(namespace: str | None = None, path: Path | None = None) -> S
     if namespace is not None:
         snap.pods = [p for p in snap.pods if p.namespace == namespace]
         snap.events = [e for e in snap.events if e.namespace in (None, namespace)]
+    if len({(p.namespace, p.name) for p in snap.pods}) != len(snap.pods) or any(
+        len({c.name for c in p.containers}) != len(p.containers) for p in snap.pods
+    ):
+        raise ReplayError("В снимке неоднозначная цель: повторяются имена Pod или контейнеров.")
     snap.mode, snap.replay_source = REPLAY, f"file:{excerpt(path.name, 128) or 'Snapshot'}"
     return snap

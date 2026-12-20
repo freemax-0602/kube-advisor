@@ -20,7 +20,7 @@ rag-wsl = ["psycopg[binary]==3.3.10", "pgvector==0.5.1", "sentence-transformers=
 where = ["src"]
 
 [tool.setuptools.package-data]
-kube_advisor = ["demo.json", "*.html"]
+kube_advisor = ["demo.json", "*.html", "*.tcss"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

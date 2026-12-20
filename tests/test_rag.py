@@ -42,10 +42,15 @@ def test_pipeline(reason, message, expected):
     def infer(system, user):
         assert "недоверенные" in system
         assert json.loads(user)["documentation"][0]["id"] == "DOC-1"
-        return "Ответ [DOC-1]"
+        return json.dumps(
+            {"hypothesis": "Ответ [OBS-1]", "basis": "The container image could not be pulled. [DOC-1]"}
+        )
 
     report = Diagnostics(lambda: snap, RagPipeline(search, infer)).analyze(snap, TARGET)
-    assert report.model == MODEL and report.response == "Ответ [DOC-1]"
+    assert (
+        report.model == MODEL
+        and report.response == "Ответ [OBS-1]\nДокументация: The container image could not be pulled. [DOC-1]"
+    )
     assert report.sources == [DOC]
 
 

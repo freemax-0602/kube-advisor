@@ -1,0 +1,48 @@
+$canvas: #0C1120;
+$ka-panel: #101727;
+$line: #394E6C;
+$ink: #E3EBF8;
+$muted: #A2B1CA;
+$ka-accent: #6DE1E6;
+$ka-focus: #74E0B3;
+Screen {background: $canvas; color: $ink; padding: 0 1;}
+#head {height: 3; background: #141E33; padding: 0 1;}
+#brand {width: 24%;}
+#meta {width: 24%;}
+#keys {width: 28%;}
+#engine {width: 1fr;}
+#body {height: 1fr; margin: 1 0 0 0;}
+#left, #right {width: 1fr; height: 1fr;}
+#detail-frame {width: 2fr; margin: 0 1;}
+.frame {border: solid $line; background: $ka-panel; border-title-color: $ka-accent; border-title-style: bold; padding: 0 1;}
+.frame.active {border: solid $ka-focus; border-title-color: $ka-focus;}
+#pods-frame {height: 5fr;}
+#nodes-frame {height: 2fr;}
+#events-frame {height: 3fr;}
+#cluster {height: auto; max-height: 13; margin-bottom: 0;}
+#incidents-frame {height: 3fr;}
+#stages {height: 2fr;}
+OptionList, OptionList:focus {border: none; padding: 0; height: 1fr; background: $ka-panel; background-tint: transparent; color: $ink; scrollbar-size-vertical: 1;}
+OptionList > .option-list--option {padding: 0 0 0 1;}
+OptionList > .option-list--option-highlighted {background: #1D2C47; color: $ink;}
+OptionList:focus > .option-list--option-highlighted {background: #273D6B; color: $ink; text-style: bold;}
+.caption {color: $muted; height: 1;}
+#events {min-height: 1; height: 1fr;}
+#event-note {height: auto; max-height: 5; color: $muted;}
+#tabs {height: auto; color: $muted; border-bottom: solid $line;}
+#object {height: auto; color: $ka-accent; text-style: bold;}
+#subtitle {height: auto; max-height: 2; color: $muted;}
+#detail {height: 1fr; scrollbar-size-vertical: 1;}
+#report {height: auto;}
+#status {height: 1; background: #1B2B47; padding: 0 1;}
+#hints {height: 1; color: $muted;}
+#entry {height: 1; border: none; padding: 0 1; background: #253650; display: none;}
+#help {display: none; height: 1fr; padding: 1 2;}
+.medium #left {width: 2fr;}
+.medium #detail-frame {width: 3fr; margin-right: 0;}
+.compact #detail-frame, .expanded #detail-frame {width: 1fr; margin: 0;}
+.compact #body {margin: 0;}
+.compact #brand {width: 48%;}
+.compact #meta {width: 1fr;}
+.compact #keys, .compact #engine {display: none;}
+.compact #hints {height: 1;}

@@ -79,7 +79,7 @@ def main() -> int:
         if args.action == "tui":
             from .tui import Advisor
 
-            Advisor(service).run()
+            Advisor(service, namespace=args.namespace or ("default" if args.context else None)).run()
         elif args.kind == "node":
             print(diagnose_node(service.source(), args.name).model_dump_json(indent=2))
         else:

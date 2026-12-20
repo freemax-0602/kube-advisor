@@ -21,14 +21,16 @@ def test_navigation(size):
             report = app.query_one("#report", Static)
             assert "manifest unknown" in str(report.content)
             if size[0] < 105:
-                assert not app.table.display
+                assert app.focused is app.table
+                await pilot.press("enter")
+                assert app.focused.id == "detail"
             await pilot.press("escape", "down", "a")
             await app.workers.wait_for_complete()
             assert "OOMKilled" in str(report.content)
             assert "manifest unknown" not in str(report.content)
             await pilot.press("escape", "r")
             await app.workers.wait_for_complete()
-            assert app.table.row_count == 5
+            assert app.table.option_count == 5
             await pilot.press("q")
 
     asyncio.run(scenario())
@@ -62,7 +64,7 @@ def test_slow_analysis_cannot_replace_new_selection():
     asyncio.run(scenario())
 
 
-def test_repeated_analysis_coalesces_while_worker_is_busy():
+def test_repeated_analysis_rejected_while_worker_is_busy():
     from threading import Event
 
     class Counting(Diagnostics):
@@ -87,6 +89,6 @@ def test_repeated_analysis_coalesces_while_worker_is_busy():
                 app.action_analyze()
             service.release.set()
             await app.workers.wait_for_complete()
-            assert service.calls == 2
+            assert service.calls == 1
 
     asyncio.run(scenario())

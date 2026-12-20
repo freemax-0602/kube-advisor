@@ -1,9 +1,11 @@
 """Public ML diagnostics contain only vetted messages."""
 
 from collections.abc import Callable
+from contextlib import contextmanager
 from contextvars import ContextVar
+from time import perf_counter
 
-from .models import MLIssue
+from .models import MLIssue, MLMetrics
 
 progress: ContextVar[Callable[[str], None] | None] = ContextVar("ml_progress", default=None)
 
@@ -11,6 +13,38 @@ progress: ContextVar[Callable[[str], None] | None] = ContextVar("ml_progress", d
 def phase(message: str) -> None:
     if callback := progress.get():
         callback(message)
+
+
+_load_measurement: ContextVar[tuple[MLMetrics, str] | None] = ContextVar("load_measurement", default=None)
+
+
+def cached_model(loader, metrics, kind, label):
+    """Call under the model's ownership lock so the hit belongs to this request."""
+    if metrics is None:
+        return loader()
+    hit = bool(loader.cache_info().currsize)
+    setattr(metrics, kind + "_cache_hit", hit)
+    timing = kind + "_load_time_sec"
+    if hit:
+        setattr(metrics, timing, 0.0)
+        phase("Модель уже в памяти · " + label)
+    token = _load_measurement.set((metrics, timing))
+    try:
+        return loader()
+    finally:
+        _load_measurement.reset(token)
+
+
+@contextmanager
+def model_loading():
+    """Time actual loader calls, including a partially failed load."""
+    start = perf_counter()
+    try:
+        yield
+    finally:
+        if measurement := _load_measurement.get():
+            metrics, field = measurement
+            setattr(metrics, field, perf_counter() - start)
 
 
 MESSAGES = {

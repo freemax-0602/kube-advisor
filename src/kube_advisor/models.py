@@ -52,6 +52,7 @@ class Pod(Resource):
 
 
 class Event(BaseModel):
+    timestamp: str | None = None
     name: str | None = None
     kind: str
     namespace: str | None
@@ -90,6 +91,7 @@ class Fact(BaseModel):
 
 
 class Document(BaseModel):
+    version: str | None = None
     title: str
     source_url: str
     chunk_index: int
@@ -98,6 +100,11 @@ class Document(BaseModel):
 
 
 class MLMetrics(BaseModel):
+    model_cache_hit: bool | None = None
+    embedding_cache_hit: bool | None = None
+    embedding_load_time_sec: float | None = None
+    inference_device: str | None = None
+    embedding_device: str | None = None
     input_tokens: int | None = None
     generated_tokens: int | None = None
     total_tokens: int | None = None

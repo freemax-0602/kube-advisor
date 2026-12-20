@@ -16,6 +16,8 @@ class PartialSnapshot(RuntimeError):
 
 
 def linked_events(snapshot: Snapshot, resource: Resource) -> list[Event]:
+    if not resource.uid:
+        return []
     kind = "Pod" if isinstance(resource, Pod) else "Node"
     namespace = getattr(resource, "namespace", None)
     return [
@@ -176,6 +178,8 @@ def diagnose(snapshot: Snapshot, target: Target) -> Report:
         if value:
             report.observations.append(Fact(source=f"Pod/{key}", value=value))
     report.commands = diagnostic_commands(snapshot, pod, selected)
+    if not pod.uid:
+        report.missing.append("UID Pod отсутствует. Принадлежность событий подтвердить нельзя.")
     events = linked_events(snapshot, pod)
     if target.container:
         events = container_events(pod, selected[0], events)

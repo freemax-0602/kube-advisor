@@ -98,7 +98,11 @@ def test_report_keeps_actual_documents_facts_and_separate_commands():
     )
     assert failure.ml_error.code == "validation" and failure.sources == [DOC]
     success = Diagnostics(
-        lambda: snap, rag.RagPipeline(lambda *_: [DOC], lambda *_: "Гипотеза [DOC-1]")
+        lambda: snap,
+        rag.RagPipeline(
+            lambda *_: [DOC],
+            lambda *_: json.dumps({"hypothesis": "Гипотеза [OBS-1]", "basis": "Images [DOC-1]"}),
+        ),
     ).analyze(snap, TARGET)
     assert success.commands == failure.commands == rules.commands
     assert success.observations == failure.observations == rules.observations
@@ -137,7 +141,10 @@ def test_doctor_ml_variants(probes, expected, monkeypatch, capsys):
     monkeypatch.setattr(
         ml_doctor,
         "RagPipeline",
-        lambda: rag.RagPipeline(lambda *_: [DOC], lambda *_: "Вероятная причина [DOC-1]"),
+        lambda: rag.RagPipeline(
+            lambda *_: [DOC],
+            lambda *_: json.dumps({"hypothesis": "Вероятная причина [OBS-1]", "basis": "Images [DOC-1]"}),
+        ),
     )
     assert doctor.run(probes) == 0
     result = json.loads(capsys.readouterr().out)["ml"]
@@ -207,8 +214,13 @@ def test_gpu_errors_are_safe_and_release_partial_load(monkeypatch, tmp_path, pro
     )
     inference._qwen.cache_clear()
     try:
+        metrics = rag.MLMetrics()
         with pytest.raises(MLFailure) as err:
-            inference.generate("s", "q")
+            inference.generate("s", "q", metrics)
+        if problem == "no_cuda":
+            assert metrics.model_load_time_sec is None
+        elif problem == "weights":
+            assert metrics.model_load_time_sec > 0
         assert err.value.issue.code == code
         assert "secret" not in str(err.value) and "private-dsn" not in str(err.value)
         if problem == "oom":
@@ -235,11 +247,19 @@ def test_headless_replay_ml_progress_and_sources():
         return [DOC]
 
     async def scenario():
-        app = Advisor(Diagnostics(replay_snapshot, rag.RagPipeline(search, lambda *_: "Гипотеза [DOC-1]")))
+        app = Advisor(
+            Diagnostics(
+                replay_snapshot,
+                rag.RagPipeline(
+                    search,
+                    lambda *_: json.dumps({"hypothesis": "Гипотеза [OBS-1]", "basis": "Images [DOC-1]"}),
+                ),
+            )
+        )
         async with app.run_test(size=(120, 35)) as pilot:
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert "REPLAY" in str(app.query_one("#title", Static).content)
+            assert "REPLAY" in str(app.query_one("#brand", Static).content)
             app.action_analyze()
             assert await asyncio.to_thread(entered.wait, 1)
             await pilot.pause()

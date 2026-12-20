@@ -9,7 +9,7 @@ from threading import Lock
 from time import perf_counter
 from typing import IO, Any
 
-from .ml_errors import MLFailure, phase
+from .ml_errors import MLFailure, cached_model, model_loading, phase
 from .model_ids import MODEL
 from .models import MLMetrics
 
@@ -59,18 +59,19 @@ def _qwen() -> Loaded:
         raise MLFailure("cuda")
     lease = gpu_lease()
     try:
-        phase("Загрузка токенизатора Qwen…")
-        try:
-            tokenizer = AutoTokenizer.from_pretrained(MODEL, local_files_only=True)
-        except OSError:
-            raise MLFailure("weights") from None
-        except (TypeError, ValueError, RuntimeError):
-            raise MLFailure("tokenization") from None
-        phase("Загрузка весов Qwen на GPU…")
-        model = AutoModelForCausalLM.from_pretrained(
-            MODEL, local_files_only=True, device_map={"": 0}, dtype=torch.bfloat16
-        ).eval()
-        torch.cuda.synchronize(0)
+        with model_loading():
+            phase("Загрузка токенизатора Qwen…")
+            try:
+                tokenizer = AutoTokenizer.from_pretrained(MODEL, local_files_only=True)
+            except OSError:
+                raise MLFailure("weights") from None
+            except (TypeError, ValueError, RuntimeError):
+                raise MLFailure("tokenization") from None
+            phase("Загрузка весов Qwen на GPU…")
+            model = AutoModelForCausalLM.from_pretrained(
+                MODEL, local_files_only=True, device_map={"": 0}, dtype=torch.bfloat16
+            ).eval()
+            torch.cuda.synchronize(0)
         return Loaded(tokenizer, model, lease, os.getpid())
     except BaseException:
         lease.close()
@@ -78,12 +79,10 @@ def _qwen() -> Loaded:
 
 
 def _run(torch, system, user, metrics):
-    cold = not _qwen.cache_info().currsize
-    start = perf_counter()
-    runtime = _qwen()
+    runtime = cached_model(_qwen, metrics, "model", "Qwen")
     if runtime.pid != os.getpid():
         raise MLFailure("gpu_busy")
-    metrics.model_load_time_sec = perf_counter() - start if cold else 0.0
+    metrics.inference_device = str(runtime.model.device)
     tokenizer, model = runtime.tokenizer, runtime.model
     phase("Токенизация…")
     try:
