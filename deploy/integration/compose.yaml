@@ -1,0 +1,66 @@
+name: kube-advisor-integration
+x-ownership: &ownership
+  io.kube-advisor.integration.instance: "${IT_INSTANCE:?use make integration-up}"
+services:
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg19@sha256:982950097fbc56a7e66f3e2a064d767c7421bd58cf879d9ea1e4be403e2bb837
+    labels: *ownership
+    user: "0:0"
+    entrypoint: [/bin/bash, /opt/stand/start.sh, postgres]
+    command: [postgres, -c, ssl=on, -c, ssl_cert_file=/run/stand/server.crt, -c, ssl_key_file=/run/stand/server.key, -c, "cluster_name=${IT_INSTANCE}", -c, log_min_error_statement=panic, -c, hba_file=/opt/stand/pg_hba.conf]
+    environment:
+      POSTGRES_USER: stand_owner
+      POSTGRES_DB: kube_advisor_test
+      POSTGRES_PASSWORD_FILE: /run/stand/password
+      PGDATA: /var/lib/postgresql/19/docker
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    volumes:
+      - pg19:/var/lib/postgresql
+      - ./pg_hba.conf:/opt/stand/pg_hba.conf:ro
+      - ./start.sh:/opt/stand/start.sh:ro
+      - ./.runtime/postgres:/run/stand-input:ro
+    tmpfs: [/run/stand]
+    ports: ["127.0.0.1:${IT_PG_PORT:?}:5432"]
+    networks: [integration]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, stand_owner, -d, kube_advisor_test]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:4.4.1-management@sha256:73dca939cbad888a3111f3db20800f1d30d6c66cae55339423bbfa4e7a425fb7
+    hostname: rabbitmq
+    labels: *ownership
+    user: "0:0"
+    entrypoint: [/bin/bash, /opt/stand/start.sh, rabbitmq]
+    command: [rabbitmq-server]
+    environment:
+      RABBITMQ_NODENAME: rabbit@rabbitmq
+      RABBITMQ_DEFAULT_USER: stand_admin
+    volumes:
+      - broker:/var/lib/rabbitmq
+      - ./start.sh:/opt/stand/start.sh:ro
+      - ./rabbitmq.conf:/etc/rabbitmq/conf.d/99-stand.conf:ro
+      - ./.runtime/rabbitmq:/run/stand-input:ro
+    tmpfs: [/run/stand]
+    ports:
+      - "127.0.0.1:${IT_AMQPS_PORT:?}:5671"
+      - "127.0.0.1:${IT_MANAGEMENT_PORT:?}:15671"
+    networks: [integration]
+    healthcheck:
+      test: [CMD, gosu, rabbitmq, rabbitmq-diagnostics, -q, check_port_connectivity]
+      interval: 5s
+      timeout: 10s
+      start_period: 20s
+      retries: 20
+
+networks:
+  integration:
+    driver: bridge
+    labels: *ownership
+volumes:
+  pg19:
+    labels: *ownership
+  broker:
+    labels: *ownership

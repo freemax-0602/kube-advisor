@@ -1,0 +1,125 @@
+"""Публичные контракты снимка и диагностики."""
+
+from datetime import UTC
+from typing import Annotated, Literal
+from uuid import uuid4
+
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+
+DEMO = "DEMO · тестовые данные · без LLM"
+LIVE = "LIVE · Kubernetes API"
+Mode = Literal["DEMO · тестовые данные · без LLM", "LIVE · Kubernetes API"]
+Timestamp = Annotated[AwareDatetime, AfterValidator(lambda value: value.astimezone(UTC))]
+Name = Annotated[
+    str,
+    StringConstraints(
+        pattern=r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$", max_length=253
+    ),
+]
+Label = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", max_length=63)]
+
+
+class Target(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    namespace: Label
+    name: Name
+    container: Label | None = None
+
+
+class Container(BaseModel):
+    name: Label
+    image: str | None = None
+    state: str | None = None
+    reason: str | None = None
+    message: str | None = None
+    ready: bool | None = None
+    restarts: int | None = Field(default=None, ge=0)
+    previous_reason: str | None = None
+    previous_exit_code: int | None = None
+
+
+class Resource(BaseModel):
+    name: Name
+    uid: str | None = None
+
+
+class Pod(Resource):
+    namespace: Label
+    phase: str | None = None
+    ready: str | None = None
+    containers: list[Container]
+
+
+class Event(BaseModel):
+    name: str | None = None
+    kind: str
+    namespace: str | None
+    target: str
+    uid: str | None
+    path: str | None
+    reason: str | None
+    message: str | None
+    type: str | None
+
+
+class Node(Resource):
+    ready: str | None
+    reason: str | None
+    message: str | None
+    heartbeat: str | None
+
+
+class Snapshot(BaseModel):
+    schema_version: Literal["1"] = "1"
+    snapshot_id: str = Field(default_factory=lambda: str(uuid4()))
+    observed_at: Timestamp
+    cluster_id: str
+    mode: Mode
+    pods: list[Pod]
+    events: list[Event]
+    nodes: list[Node]
+    errors: dict[str, str]
+
+
+class Fact(BaseModel):
+    source: str
+    value: str
+    container: str | None = None
+
+
+class Document(BaseModel):
+    title: str
+    source_url: str
+    chunk_index: int
+    content: str
+    similarity: float
+
+
+class Report(BaseModel):
+    schema_version: Literal["1"] = "1"
+    snapshot_id: str
+    observed_at: Timestamp
+    mode: Mode
+    object: Target
+    uid: str | None
+    generation: str = "rules"
+    model: str | None = None
+    observations: list[Fact] = Field(default_factory=list)
+    hypotheses: list[str] = Field(default_factory=list)
+    missing: list[str] = Field(default_factory=list)
+    commands: list[str] = Field(default_factory=list)
+    recommendations: list[str] = Field(default_factory=list)
+    sources: list[Document] = Field(default_factory=list)
+    response: str | None = None
+
+
+class NodeReport(BaseModel):
+    snapshot_id: str
+    observed_at: Timestamp
+    mode: Mode
+    generation: str = "rules"
+    node: Node
+    status: str
+    events: list[Event]
+    commands: list[str]
+    missing: list[str]

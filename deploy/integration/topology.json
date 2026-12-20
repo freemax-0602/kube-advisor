@@ -1,0 +1,24 @@
+{
+  "vhosts": [{"name": "diagnostic-test-local"}],
+  "permissions": [
+    {"user": "stand_admin", "vhost": "diagnostic-test-local", "configure": ".*", "write": ".*", "read": ".*"},
+    {"user": "stand_producer", "vhost": "diagnostic-test-local", "configure": "^$", "write": "^audit[.]requests[.]exchange$", "read": "^$"},
+    {"user": "stand_consumer", "vhost": "diagnostic-test-local", "configure": "^$", "write": "^$", "read": "^audit[.]requests([.]dlq)?$"}
+  ],
+  "exchanges": [
+    {"name": "audit.requests.exchange", "vhost": "diagnostic-test-local", "type": "direct", "durable": true, "auto_delete": false, "internal": false, "arguments": {}},
+    {"name": "audit.requests.dlx", "vhost": "diagnostic-test-local", "type": "direct", "durable": true, "auto_delete": false, "internal": false, "arguments": {}}
+  ],
+  "queues": [
+    {"name": "audit.requests", "vhost": "diagnostic-test-local", "durable": true, "auto_delete": false, "arguments": {"x-queue-type": "classic"}},
+    {"name": "audit.requests.dlq", "vhost": "diagnostic-test-local", "durable": true, "auto_delete": false, "arguments": {"x-queue-type": "classic"}}
+  ],
+  "bindings": [
+    {"source": "audit.requests.exchange", "vhost": "diagnostic-test-local", "destination": "audit.requests", "destination_type": "queue", "routing_key": "audit.requests", "arguments": {}},
+    {"source": "audit.requests.dlx", "vhost": "diagnostic-test-local", "destination": "audit.requests.dlq", "destination_type": "queue", "routing_key": "audit.requests.dlq", "arguments": {}}
+  ],
+  "policies": [
+    {"name": "audit-dead-letter", "vhost": "diagnostic-test-local", "pattern": "^audit[.]requests$", "apply-to": "queues", "priority": 10, "definition": {"dead-letter-exchange": "audit.requests.dlx", "dead-letter-routing-key": "audit.requests.dlq", "max-length-bytes": 67108864, "overflow": "reject-publish"}},
+    {"name": "audit-dead-limit", "vhost": "diagnostic-test-local", "pattern": "^audit[.]requests[.]dlq$", "apply-to": "queues", "priority": 10, "definition": {"max-length-bytes": 67108864, "overflow": "reject-publish"}}
+  ]
+}

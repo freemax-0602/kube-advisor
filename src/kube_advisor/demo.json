@@ -1,0 +1,261 @@
+{
+  "observed_at": "2026-01-15T10:00:00+00:00",
+  "pods": [
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "nginx-deployment-75c4d6",
+        "namespace": "default",
+        "uid": "pod-1"
+      },
+      "spec": {
+        "containers": [
+          {
+            "name": "nginx",
+            "image": "nginx:invalid-tag"
+          }
+        ]
+      },
+      "status": {
+        "phase": "Pending",
+        "conditions": [
+          {
+            "type": "Ready",
+            "status": "False"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "nginx",
+            "image": "nginx:invalid-tag",
+            "state": {
+              "waiting": {
+                "reason": "ImagePullBackOff"
+              }
+            },
+            "ready": false,
+            "restartCount": 0,
+            "lastState": {}
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "nginx-deployment-75c4d6",
+        "namespace": "staging",
+        "uid": "pod-2"
+      },
+      "spec": {
+        "containers": [
+          {
+            "name": "nginx",
+            "image": "nginx:invalid-tag"
+          }
+        ]
+      },
+      "status": {
+        "phase": "Pending",
+        "conditions": [
+          {
+            "type": "Ready",
+            "status": "False"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "nginx",
+            "image": "nginx:invalid-tag",
+            "state": {
+              "waiting": {
+                "reason": "ImagePullBackOff"
+              }
+            },
+            "ready": false,
+            "restartCount": 0,
+            "lastState": {}
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "payments",
+        "namespace": "default",
+        "uid": "pod-3"
+      },
+      "spec": {
+        "containers": [
+          {
+            "name": "web",
+            "image": "nginx:stable"
+          },
+          {
+            "name": "worker",
+            "image": "demo/worker:v1"
+          }
+        ]
+      },
+      "status": {
+        "phase": "Running",
+        "conditions": [
+          {
+            "type": "Ready",
+            "status": "False"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "web",
+            "image": "nginx:stable",
+            "state": {
+              "running": {}
+            },
+            "ready": true,
+            "restartCount": 0,
+            "lastState": {}
+          },
+          {
+            "name": "worker",
+            "image": "demo/worker:v1",
+            "state": {
+              "waiting": {
+                "reason": "CrashLoopBackOff"
+              }
+            },
+            "ready": false,
+            "restartCount": 4,
+            "lastState": {
+              "terminated": {
+                "reason": "OOMKilled",
+                "exitCode": 137
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "web-ready",
+        "namespace": "default",
+        "uid": "pod-4"
+      },
+      "spec": {
+        "containers": [
+          {
+            "name": "web",
+            "image": "nginx:stable"
+          }
+        ]
+      },
+      "status": {
+        "phase": "Running",
+        "conditions": [
+          {
+            "type": "Ready",
+            "status": "True"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "name": "web",
+            "image": "nginx:stable",
+            "state": {
+              "running": {}
+            },
+            "ready": true,
+            "restartCount": 0,
+            "lastState": {}
+          }
+        ]
+      }
+    }
+  ],
+  "events": [
+    {
+      "apiVersion": "v1",
+      "kind": "Event",
+      "metadata": {
+        "namespace": "default",
+        "name": "nginx-pull.01"
+      },
+      "type": "Warning",
+      "reason": "Failed",
+      "message": "Failed to pull image \"nginx:invalid-tag\": manifest unknown",
+      "involvedObject": {
+        "kind": "Pod",
+        "name": "nginx-deployment-75c4d6",
+        "namespace": "default",
+        "uid": "pod-1",
+        "fieldPath": "spec.containers{nginx}"
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "apiVersion": "v1",
+      "kind": "Node",
+      "metadata": {
+        "name": "worker-01",
+        "uid": "worker-01"
+      },
+      "status": {
+        "conditions": [
+          {
+            "type": "Ready",
+            "status": "False",
+            "reason": "KubeletNotReady",
+            "message": "Container runtime unavailable",
+            "lastHeartbeatTime": "2026-01-15T10:00:00+00:00"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Node",
+      "metadata": {
+        "name": "worker-02",
+        "uid": "worker-02"
+      },
+      "status": {
+        "conditions": [
+          {
+            "type": "Ready",
+            "status": "Unknown",
+            "reason": "NodeStatusUnknown",
+            "message": "Heartbeat unavailable",
+            "lastHeartbeatTime": "2026-01-15T10:00:00+00:00"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Node",
+      "metadata": {
+        "name": "control-01",
+        "uid": "control-01"
+      },
+      "status": {
+        "conditions": [
+          {
+            "type": "Ready",
+            "status": "True",
+            "reason": "KubeletReady",
+            "message": "Ready",
+            "lastHeartbeatTime": "2026-01-15T10:00:00+00:00"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kube-Advisor · Диагностика Pod</title>
+<style>
+:root { color-scheme: dark; background: #10191e; color: #e5fbf3; font: 16px system-ui, sans-serif }
+main { max-width: 64rem; margin: 4vh auto; padding: 1rem }
+h1 { letter-spacing: -.04em; margin-bottom: .4rem }
+form { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; margin: 2rem 0 }
+select, button { font: inherit; padding: .5rem; border-radius: .3rem }
+button { background: #b5f3db; color: #102b24; border: 1px solid #b5f3db; cursor: pointer }
+button:disabled { opacity: .5 }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6 }
+</style>
+<main>
+<h1>Kube-Advisor</h1><div id="source"></div>
+<form><label for="pod">Pod</label><select id="pod"></select><button disabled>Анализ</button></form>
+<p role="status"></p><section aria-label="Отчёт"><pre></pre></section>
+</main>
+<script>
+const select = document.querySelector("select");
+const button = document.querySelector("button");
+const statusLine = document.querySelector("[role=status]");
+const report = document.querySelector("pre");
+let pods = [];
+let revision = 0;
+async function load() {
+  statusLine.textContent = "Загрузка снимка…";
+  try {
+    const response = await fetch("/api/v1/pods");
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    document.querySelector("#source").textContent = data.mode + " · " + data.observed_at;
+    pods = data.pods;
+    pods.forEach((pod, index) => select.add(new Option(pod.namespace + "/" + pod.name, index)));
+    const errors = Object.entries(data.errors).map(([kind, value]) => kind + " — " + value);
+    statusLine.textContent = [pods.length ? "" : "Список Pod пуст.", ...errors].filter(Boolean).join(" · ");
+    button.disabled = !pods.length;
+  } catch { statusLine.textContent = "Источник снимка недоступен."; }
+}
+select.onchange = () => {
+  revision++;
+  report.textContent = "";
+  statusLine.textContent = "";
+  button.disabled = !pods.length;
+};
+document.querySelector("form").onsubmit = async event => {
+  event.preventDefault();
+  const request = ++revision;
+  const {namespace, name} = pods[select.value];
+  button.disabled = true;
+  report.textContent = "";
+  statusLine.textContent = "Анализ…";
+  try {
+    const result = await fetch("/api/v1/diagnostics/pod", {
+      method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({namespace, name})
+    });
+    if (!result.ok) throw new Error();
+    const r = await result.json();
+    if (request !== revision) return;
+    const sections = [
+      ["Наблюдения", r.observations.map(f => [f.container, f.source, f.value].filter(Boolean).join(" · "))],
+      ["Вероятные причины", r.hypotheses], ["Недостающие данные", r.missing],
+      ["Команды проверки", r.commands], ["Рекомендации", r.recommendations],
+      ["Документация", r.sources.map(d => d.title + " · " + d.source_url)],
+      ["Ответ модели", r.response ? [r.response] : []]
+    ];
+    statusLine.textContent = namespace + "/" + name + " · " + r.generation + " · " + r.observed_at;
+    report.textContent = sections.filter(([, items]) => items.length)
+      .map(([label, items]) => label + "\n" + items.join("\n")).join("\n\n");
+  } catch { if (request === revision) statusLine.textContent = "Не удалось получить отчёт."; }
+  finally { if (request === revision) button.disabled = false; }
+};
+load();
+</script>
+</html>

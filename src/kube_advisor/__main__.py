@@ -1,0 +1,85 @@
+import argparse
+import sys
+from functools import partial
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="kube-advisor")
+    actions = parser.add_subparsers(dest="action", required=True)
+    doctor = actions.add_parser("doctor")
+    for probe in ("kubernetes", "postgres", "rabbitmq"):
+        doctor.add_argument("--check-" + probe, action="store_true")
+    consumer = actions.add_parser("consumer")
+    consumer.add_argument("--rag", action="store_true", help="RAG для сохранённых LIVE-снимков")
+    kinds = actions.add_parser("diagnose").add_subparsers(dest="kind", required=True)
+    pod = kinds.add_parser("pod")
+    node = kinds.add_parser("node")
+    node.add_argument("name")
+    node.add_argument("--output", choices=["json"], default="json")
+    pod.add_argument("name")
+    pod.add_argument("--container")
+    pod.add_argument("--output", choices=["json"], default="json")
+    tui = actions.add_parser("tui")
+    for cmd in (pod, node, tui):
+        cmd.add_argument("-n", "--namespace", default=None if cmd is tui else "default")
+        source = cmd.add_mutually_exclusive_group(required=True)
+        source.add_argument("--demo", action="store_true")
+        source.add_argument("--context", help="Явный live context из kubeconfig")
+        cmd.add_argument("--rag", action="store_true", help="Локальная Qwen и PostgreSQL в live-режиме")
+        cmd.add_argument("--top-k", type=int, choices=range(1, 6))
+    args = parser.parse_args()
+    if args.action == "doctor":
+        from .doctor import run
+
+        return run(
+            {name for name in ("kubernetes", "postgres", "rabbitmq") if getattr(args, "check_" + name)}
+        )
+    if args.action == "consumer":
+        import asyncio
+
+        from .broker import run_consumer
+
+        try:
+            asyncio.run(run_consumer(args.rag))
+        except (ValueError, RuntimeError, ImportError):
+            print("Consumer недоступен. Проверьте messaging extra, AMQPS и PostgreSQL.", file=sys.stderr)
+            return 2
+        return 0
+    from .diagnostics import Diagnostics, MissingResource, diagnose_node
+    from .models import Target
+    from .snapshot import demo_snapshot
+
+    if (args.demo and args.rag) or (args.top_k and not args.rag):
+        parser.error("--rag требует --context, --top-k требует --rag.")
+    if args.rag and getattr(args, "kind", None) == "node":
+        parser.error("--rag доступен для диагностики Pod.")
+    from .collector import live_snapshot
+
+    if args.demo:
+        source = partial(demo_snapshot, args.namespace)
+    else:
+        source = partial(live_snapshot, namespace=args.namespace or "default", context=args.context)
+    enrich = None
+    if args.rag:
+        from .rag import RagPipeline
+
+        enrich = RagPipeline(top_k=args.top_k or 1)
+    service = Diagnostics(source, enrich)
+    try:
+        if args.action == "tui":
+            from .tui import Advisor
+
+            Advisor(service).run()
+        elif args.kind == "node":
+            print(diagnose_node(service.source(), args.name).model_dump_json(indent=2))
+        else:
+            target = Target(name=args.name, namespace=args.namespace, container=args.container)
+            print(service.analyze(service.source(), target).model_dump_json(indent=2))
+    except (MissingResource, RuntimeError, ValueError) as exc:
+        print(exc if not isinstance(exc, ValueError) else "Недопустимое имя ресурса.", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
