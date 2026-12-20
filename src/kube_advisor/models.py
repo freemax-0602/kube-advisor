@@ -119,9 +119,26 @@ class MLMetrics(BaseModel):
     truncated: bool | None = None
 
 
+ValidationCode = Literal[
+    "invalid_json",
+    "invalid_schema",
+    "empty_response",
+    "forbidden_content",
+    "missing_observation_reference",
+    "invalid_document_reference_format",
+    "unexpected_reference_marker",
+    "unknown_observation",
+    "unknown_document",
+    "quote_mismatch",
+    "unsupported_claim",
+    "cross_target_reference",
+]
+
+
 class MLIssue(BaseModel):
     code: str
     message: str
+    detail_code: ValidationCode | None = None
 
 
 class Report(BaseModel):

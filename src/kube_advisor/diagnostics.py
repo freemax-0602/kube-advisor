@@ -186,7 +186,14 @@ def diagnose(snapshot: Snapshot, target: Target) -> Report:
     for event in events:
         value = " · ".join(filter(None, [event.reason, event.message]))
         if value:
-            report.observations.append(Fact(source=f"Event/{event.name or '—'}", value=value))
+            owners = [c.name for c in selected if container_events(pod, c, [event])]
+            report.observations.append(
+                Fact(
+                    source=f"Event/{event.name or '—'}",
+                    value=value,
+                    container=owners[0] if len(owners) == 1 else None,
+                )
+            )
     for c in selected:
         inspect_container(report, c, container_events(pod, c, events))
     if not selected:

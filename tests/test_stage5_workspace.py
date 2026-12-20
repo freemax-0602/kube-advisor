@@ -95,7 +95,12 @@ def test_retry_after_ml_error(code):
                     return "unreferenced"
                 raise MLFailure(code)
             return json.dumps(
-                {"hypothesis": "Проверьте состояние Pod [OBS-1]", "basis": "Check the image path. [DOC-1]"}
+                {
+                    "hypothesis": "Проверьте состояние Pod",
+                    "observation_ids": [1],
+                    "document_id": 1,
+                    "passage_id": 1,
+                }
             )
 
         app = Advisor(Diagnostics(replay_snapshot, RagPipeline(search, infer)))

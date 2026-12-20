@@ -130,7 +130,7 @@ def test_db_error_classification(st, detail, expected):
 
 @pytest.mark.parametrize(
     ("probes", "expected"),
-    [({"rag"}, "sources"), ({"inference"}, "response"), ({"rag", "inference"}, "report")],
+    [({"rag"}, "sources"), ({"inference"}, "generated_nonempty"), ({"rag", "inference"}, "report")],
 )
 def test_doctor_ml_variants(probes, expected, monkeypatch, capsys):
     monkeypatch.setattr(ml_doctor, "inventory", lambda: {"eligible": 10, "dimensions": [384]})

@@ -37,7 +37,12 @@ def test_ten_analyses_reuse_both_loaders(monkeypatch, tmp_path):
     tokenizer.return_value.input_ids.shape = (1, 10)
     tokenizer.return_value.to.return_value = {}
     tokenizer.decode.return_value = json.dumps(
-        {"hypothesis": "Сверьте состояние Pod [OBS-1]", "basis": "Check the image path. [DOC-1]"}
+        {
+            "hypothesis": "Причина пока неизвестна. Сверьте состояние Pod",
+            "observation_ids": [1],
+            "document_id": 1,
+            "passage_id": 1,
+        }
     )
     active = peak = 0
     lock = Lock()

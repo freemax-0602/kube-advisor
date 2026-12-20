@@ -8,7 +8,7 @@ from .knowledge import inventory
 from .ml_errors import MLFailure
 from .models import MLMetrics, Target
 from .rag import RagPipeline, retrieve
-from .snapshot import excerpt, replay_snapshot
+from .snapshot import replay_snapshot
 
 
 def check_ml(probes: set[str]) -> dict:
@@ -47,7 +47,7 @@ def check_ml(probes: set[str]) -> dict:
                 answer = generate("Ответь кратко по-русски.", "Что означает ImagePullBackOff?", metrics)
                 if not answer.strip():
                     raise MLFailure("generation")
-                output["response"] = excerpt(answer, 5000)
+                output["generated_nonempty"] = True
             finally:
                 metrics.pipeline_time_sec = perf_counter() - start
                 output["metrics"] = metrics.model_dump()

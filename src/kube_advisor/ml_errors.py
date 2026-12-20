@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from time import perf_counter
 
-from .models import MLIssue, MLMetrics
+from .models import MLIssue, MLMetrics, ValidationCode
 
 progress: ContextVar[Callable[[str], None] | None] = ContextVar("ml_progress", default=None)
 
@@ -71,7 +71,26 @@ MESSAGES = {
 }
 
 
+VALIDATION_MESSAGES: dict[ValidationCode, str] = {
+    "invalid_json": "Не удалось разобрать один JSON-объект.",
+    "invalid_schema": "Поля или типы значений расходятся с контрактом ответа.",
+    "empty_response": "Ответ или текст гипотезы пуст.",
+    "forbidden_content": "Ответ содержит запрещённую разметку, ссылку, команду или чувствительные данные.",
+    "missing_observation_reference": "Не выбрано ни одного наблюдения.",
+    "invalid_document_reference_format": "Нужны корректные идентификаторы документа и фрагмента.",
+    "unexpected_reference_marker": "В тексте оказалась лишняя метка OBS или DOC.",
+    "unknown_observation": "Выбранного наблюдения нет в данных этого запуска.",
+    "unknown_document": "Выбранного документа нет в выдаче этого запуска.",
+    "quote_mismatch": "Цитата или фрагмент отсутствует в выбранном документе.",
+    "unsupported_claim": "Выбранные наблюдения не подтверждают заявленный признак.",
+    "cross_target_reference": "Утверждение или его наблюдение относится к другой цели.",
+}
+
+
 class MLFailure(RuntimeError):
-    def __init__(self, code: str):
-        self.issue = MLIssue(code=code, message=MESSAGES[code])
-        super().__init__(self.issue.message)
+    def __init__(self, code: str, *, detail_code: ValidationCode | None = None):
+        message = MESSAGES[code]
+        if detail_code:
+            message = f"{message} {detail_code} — {VALIDATION_MESSAGES[detail_code]}"
+        self.issue = MLIssue(code=code, message=message, detail_code=detail_code)
+        super().__init__(message)
